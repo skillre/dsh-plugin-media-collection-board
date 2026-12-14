@@ -52,6 +52,7 @@ import type {
   LibrarySnapshot,
   PreviewImportResponse,
   TaskRecord,
+  TaskStep,
   Theme,
   ThemeSuggestion,
 } from '../src/types.js'
@@ -221,6 +222,7 @@ function fakeApi(snapshot: LibrarySnapshot, detail?: EntryDetail | null): Collec
     updateSettings: vi.fn(async () => ({})),
     retryTaskStep: vi.fn(async () => ({ task: snapshot.tasks[0] })),
     cancelTask: vi.fn(async () => ({ task: snapshot.tasks[0] })),
+    refreshEntry: vi.fn(async () => ({ taskId: 'task-refresh' })),
   }
   return api as unknown as CollectionApi & Record<string, ReturnType<typeof vi.fn>>
 }
@@ -729,6 +731,55 @@ describe('BoardPage smoke', () => {
     render(<BoardPage api={fakeApi(snap)} ctx={{} as unknown as ClientContext} />)
     await screen.findByText('没有符合筛选条件的内容')
     expect(screen.getByRole('button', { name: '清除筛选' })).toBeTruthy()
+  })
+
+  it('explains a failed video-info step in the reading panel and can retry only that part', async () => {
+    const failedInfo: TaskStep = {
+      key: 'fetch-info',
+      label: '读取视频信息',
+      state: 'failed',
+      attempts: 1,
+      error: {
+        category: 'unsupported',
+        message: '这个分享链接指向的是博主主页，不是单条视频。',
+        hint: '请在抖音打开想收藏的那条视频，用该视频的「分享」复制链接后再添加。',
+        retryable: false,
+        nextAction: 'add-content',
+        at: '2024-05-02T10:01:00',
+      },
+    }
+    const failedTask = task({ id: 'task1', state: 'failed', steps: [failedInfo] })
+    const summary = entry({
+      id: 'e1',
+      title: '待识别视频',
+      status: { info: 'failed', transcript: 'failed', comments: 'unsupported' },
+    })
+    const detail: EntryDetail = {
+      entry: fullEntry({
+        id: 'e1',
+        title: '待识别视频',
+        status: { info: 'failed', transcript: 'failed', comments: 'unsupported' },
+        transcript: undefined,
+        commentSnapshots: [],
+      }),
+      tasks: [failedTask],
+      conversations: [],
+    }
+    const snap = makeSnapshot({
+      entries: [summary],
+      tasks: [failedTask],
+      counts: { all: 1, unsorted: 1, byChannel: { douyin: 1 }, byCreator: {}, byTheme: {}, ready: 0, processing: 0, incomplete: 1 },
+    })
+    const api = fakeApi(snap, detail)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    await screen.findByText('信息获取失败')
+    fireEvent.click(screen.getByRole('button', { name: '打开收藏：待识别视频' }))
+    await screen.findByText('视频信息没有读取成功')
+    expect(screen.getAllByText(/这个分享链接指向的是博主主页/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/用该视频的「分享」复制链接后再添加/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: '重新获取视频信息' }))
+    await waitFor(() => expect(api.refreshEntry).toHaveBeenCalledWith({ id: 'e1', parts: ['info'] }))
   })
 })
 

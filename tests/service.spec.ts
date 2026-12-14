@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaultVideoInfo, importOne, makeTestEnv, waitFor, type TestEnv } from './helpers.js'
 import { ServiceError } from '../src/service.js'
+import { DouyinCreatorLinkError } from '../src/ingest/douyin.js'
 import type { CommentSnapshot } from '../src/types.js'
 
 const VIDEO_URL = 'https://www.douyin.com/video/7000000000000000001'
@@ -73,6 +74,49 @@ describe('import → transcript → suggestion', () => {
     expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
     const stats = await e.runtime.media!.directoryStats(e.store.tmpDir)
     expect(stats.files).toBe(0)
+  })
+
+  it('previews a creator-homepage short link as an unavailable creator, never as save-only video', async () => {
+    const creatorId = 'MS4wLjABAAAAeAv7ypeNchnHFLFpuSqspLUnS-36Ih-_XoqlWEVCvjo'
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => {
+          throw new DouyinCreatorLinkError(creatorId, `https://www.iesdouyin.com/share/user/${creatorId}`)
+        },
+      },
+    })
+    const preview = await e.service.previewImport(
+      '5- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/DkhoWdAPWWc/ 5@3.com :8pm',
+    )
+    expect(preview.candidates).toHaveLength(1)
+    const candidate = preview.candidates[0]!
+    expect(candidate).toMatchObject({
+      kind: 'creator',
+      previewState: 'unavailable',
+      canSaveOnly: false,
+      creatorIdOnPlatform: creatorId,
+      alreadySaved: false,
+    })
+    expect(candidate.videoId).toBeUndefined()
+    expect(candidate.reason).toContain('博主主页')
+    expect(candidate.reason).toContain('不是单条视频')
+    expect(candidate.reason).toContain('分享')
+    expect(e.service.data.entries).toHaveLength(0)
+  })
+
+  it('keeps a plain parse failure as a save-only video candidate', async () => {
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => {
+          throw new Error('share page changed')
+        },
+      },
+    })
+    const preview = await e.service.previewImport('https://v.douyin.com/parseFail/')
+    const candidate = preview.candidates[0]!
+    expect(candidate.kind).toBe('video')
+    expect(candidate.previewState).toBe('link-only')
+    expect(candidate.canSaveOnly).toBe(true)
   })
 
   it('adopting a new-theme suggestion creates the theme and moves the entry; then re-suggest is blocked', async () => {

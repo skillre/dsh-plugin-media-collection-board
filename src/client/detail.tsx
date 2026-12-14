@@ -982,6 +982,19 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   } else if (detail && entry) {
     const snapshot = latestCommentSnapshot(detail)
     const commentCount = snapshot ? (snapshot.items ?? []).length : undefined
+    let infoFailure: Failure | undefined
+    if (entry.status?.info === 'failed') {
+      const tasksSorted = (detail.tasks ?? [])
+        .slice()
+        .sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0))
+      for (const task of tasksSorted) {
+        const step = (task.steps ?? []).slice().reverse().find((s) => s.key === 'fetch-info' && s.error)
+        if (step?.error) {
+          infoFailure = step.error
+          break
+        }
+      }
+    }
     body = (
       <React.Fragment>
         {loadError ? (
@@ -1005,6 +1018,25 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           <p className={refreshState === 'error' ? 'mcb-error-text' : 'mcb-hint-text'} role="status">
             {refreshMsg}
           </p>
+        ) : null}
+        {entry.status?.info === 'failed' ? (
+          <div className="mcb-callout" data-tone="warn" data-testid="info-failure">
+            <span className="mcb-callout-title">视频信息没有读取成功</span>
+            <p className="mcb-hint-text">
+              {infoFailure?.message || '这条收藏目前只保存了链接，暂时读不到标题、作者和媒体地址。'}
+            </p>
+            {infoFailure?.hint ? <p className="mcb-hint-text">建议：{infoFailure.hint}</p> : null}
+            <div className="mcb-callout-actions">
+              <button
+                type="button"
+                className="mcb-btn mcb-btn-sm"
+                disabled={refreshState === 'busy'}
+                onClick={() => void refresh(['info'])}
+              >
+                重新获取视频信息
+              </button>
+            </div>
+          </div>
         ) : null}
         {fallback ? (
           <div className="mcb-callout" role="status">

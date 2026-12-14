@@ -462,6 +462,8 @@ export interface ImportCandidate {
   kind: 'video' | 'creator'
   platform?: PlatformId
   videoId?: string
+  /** Creator `sec_uid` when a short link resolved to a creator homepage. */
+  creatorIdOnPlatform?: string
   alreadySaved: boolean
   savedEntryId?: string
   title?: string

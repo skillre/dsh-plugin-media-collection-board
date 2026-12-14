@@ -139,6 +139,50 @@ export function videoIdFromDouyinUrl(url: string): string | undefined {
   return undefined
 }
 
+/**
+ * Extract the creator's `sec_uid` from a Douyin creator homepage URL,
+ * including the `iesdouyin.com/share/user/<sec_uid>` page that a
+ * "view more works" short link redirects to.
+ */
+export function creatorIdFromDouyinUrl(url: string): string | undefined {
+  for (const parsed of extractUrls(url)) {
+    if (!isDouyinHost(parsed.hostname)) continue
+    const match = /^\/(?:share\/)?user\/([^/?#]+)/.exec(parsed.pathname)
+    if (match !== null && match[1] !== undefined && match[1] !== '') {
+      try {
+        return decodeURIComponent(match[1])
+      } catch {
+        return match[1]
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * A Douyin short link can point at a creator homepage ("查看TA的更多作品")
+ * instead of a single video. That is a recognized link, not a broken share
+ * page: surface it with its own class so callers can explain what happened
+ * and refuse to save a link-only entry that can never resolve.
+ */
+export class DouyinCreatorLinkError extends IngestError {
+  readonly creatorId: string
+  readonly finalUrl: string
+
+  constructor(creatorId: string, finalUrl: string) {
+    super('这个分享链接指向的是博主主页，不是单条视频。', {
+      category: 'unsupported',
+      retryable: false,
+      hint: '请在抖音打开想收藏的那条视频，用该视频的「分享」复制链接后再添加。',
+      nextAction: 'add-content',
+      technical: `short link resolved to a creator page: ${creatorId}`,
+    })
+    this.name = 'DouyinCreatorLinkError'
+    this.creatorId = creatorId
+    this.finalUrl = finalUrl
+  }
+}
+
 type DouyinTarget = { kind: 'video'; videoId: string } | { kind: 'short'; url: string }
 
 function recognizeTarget(input: string): DouyinTarget | undefined {
@@ -486,6 +530,8 @@ export async function resolveDouyinVideo(
         nextAction: 'retry',
       })
     }
+    const creatorId = creatorIdFromDouyinUrl(finalUrl)
+    if (creatorId !== undefined) throw new DouyinCreatorLinkError(creatorId, finalUrl)
     const resolvedId = videoIdFromFinalUrl(finalUrl)
     if (resolvedId === undefined) {
       throw parseFailed(`short link resolved without a numeric video id: ${finalUrl}`)

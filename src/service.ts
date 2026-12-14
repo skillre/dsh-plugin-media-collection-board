@@ -75,7 +75,7 @@ import {
 } from './link.js'
 import { buildCounts, latestSnapshot, passesFilters, pathForEntry, searchLibrary, statusBucket, isInScope } from './search.js'
 import { failureOf, makeFailure } from './failure.js'
-import { resolveDouyinVideo, type DouyinVideoInfo } from './ingest/douyin.js'
+import { DouyinCreatorLinkError, type DouyinVideoInfo } from './ingest/douyin.js'
 import type { FfmpegProbe } from './ingest/media.js'
 import {
   checkFfmpeg,
@@ -562,7 +562,19 @@ export class CollectionService {
           }
         } catch (error) {
           const failure = failureOf(error, this.now())
-          candidate.previewState = 'link-only'
+          if (error instanceof DouyinCreatorLinkError) {
+            // A "view more works" short link is a creator homepage, not a
+            // single video. Turn it into the same unavailable creator
+            // candidate as a direct homepage URL: never offer "save link
+            // only", because that entry can never resolve to a video.
+            candidate.kind = 'creator'
+            candidate.previewState = 'unavailable'
+            candidate.canSaveOnly = false
+            candidate.creatorIdOnPlatform = error.creatorId
+            delete candidate.videoId
+          } else {
+            candidate.previewState = 'link-only'
+          }
           candidate.reason = `${failure.message}${failure.hint !== undefined ? ` ${failure.hint}` : ''}`
         }
       } else {

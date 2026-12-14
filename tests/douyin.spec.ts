@@ -3,6 +3,8 @@ import {
   DOUYIN_ENDPOINTS,
   DOUYIN_DESKTOP_USER_AGENT,
   DOUYIN_MOBILE_USER_AGENT,
+  DouyinCreatorLinkError,
+  creatorIdFromDouyinUrl,
   fetchDouyinTtwid,
   parseDouyinSharePage,
   resolveDouyinVideo,
@@ -123,6 +125,23 @@ describe('videoIdFromDouyinUrl', () => {
     expect(videoIdFromDouyinUrl(`https://douyin.com.evil.test/video/${VIDEO_ID}`)).toBeUndefined()
     expect(videoIdFromDouyinUrl('https://www.douyin.com/video/abc')).toBeUndefined()
     expect(videoIdFromDouyinUrl('not a url at all')).toBeUndefined()
+  })
+})
+
+describe('creatorIdFromDouyinUrl', () => {
+  it('recognizes creator homepage URLs and the iesdouyin share page they redirect to', () => {
+    const creatorId = 'MS4wLjABAAAAeAv7ypeNchnHFLFpuSqspLUnS-36Ih-_XoqlWEVCvjo'
+    expect(creatorIdFromDouyinUrl(`https://www.douyin.com/user/${creatorId}?from=share`)).toBe(creatorId)
+    expect(creatorIdFromDouyinUrl(`https://www.iesdouyin.com/share/user/${creatorId}?sec_uid=${creatorId}`)).toBe(
+      creatorId,
+    )
+    expect(creatorIdFromDouyinUrl(`https://m.douyin.com/share/user/${creatorId}`)).toBe(creatorId)
+  })
+
+  it('does not treat video or non-Douyin URLs as creator homepages', () => {
+    expect(creatorIdFromDouyinUrl(`https://www.douyin.com/video/${VIDEO_ID}`)).toBeUndefined()
+    expect(creatorIdFromDouyinUrl('https://v.douyin.com/DkhoWdAPWWc/')).toBeUndefined()
+    expect(creatorIdFromDouyinUrl(`https://example.com/share/user/${VIDEO_ID}`)).toBeUndefined()
   })
 })
 
@@ -492,15 +511,38 @@ describe('resolveDouyinVideo', () => {
     expect(error.status).toBe(503)
   })
 
-  it('throws parse-failed when a short link does not land on a numeric video id', async () => {
+  it('throws parse-failed when a short link lands on an unknown page', async () => {
     const fetchImpl = vi.fn(async () =>
-      fakeResponse({ url: 'https://www.douyin.com/user/not-a-video' }),
+      fakeResponse({ url: 'https://www.douyin.com/discover' }),
     ) as unknown as typeof fetch
     const error = await catchAsync(
       resolveDouyinVideo('https://v.douyin.com/abc/', { fetchImpl, ttwid: 'fixed' }),
     )
     expect(error.category).toBe('parse-failed')
     expect(error.retryable).toBe(false)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a short link to a creator homepage as an explicit unsupported link', async () => {
+    const creatorId = 'MS4wLjABAAAAeAv7ypeNchnHFLFpuSqspLUnS-36Ih-_XoqlWEVCvjo'
+    const finalUrl = `https://www.iesdouyin.com/share/user/${creatorId}?sec_uid=${creatorId}&utm_source=copy`
+    const fetchImpl = vi.fn(async () =>
+      fakeResponse({ url: finalUrl }),
+    ) as unknown as typeof fetch
+    const error = await catchAsync(
+      resolveDouyinVideo(
+        '5- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/DkhoWdAPWWc/ 5@3.com :8pm',
+        { fetchImpl, ttwid: 'fixed' },
+      ),
+    )
+    expect(error).toBeInstanceOf(DouyinCreatorLinkError)
+    expect(error.category).toBe('unsupported')
+    expect(error.retryable).toBe(false)
+    expect(error.nextAction).toBe('add-content')
+    expect(error.message).toContain('博主主页')
+    expect(error.hint).toContain('视频')
+    expect((error as DouyinCreatorLinkError).creatorId).toBe(creatorId)
+    // Only the short-link hop; a creator page is not a broken video page.
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
