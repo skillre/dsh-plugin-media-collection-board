@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Fixed
+
+- 修复 DSH 深色模式下主按钮和危险按钮文字不可见或对比度不足的问题：填充按钮的文字颜色改用主题 token `--dsw-alias-bg-base`，随浅色/深色主题一起反色。
+
 ## 0.1.0
 
 ### First alpha

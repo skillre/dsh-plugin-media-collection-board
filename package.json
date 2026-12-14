@@ -42,7 +42,8 @@
     "LICENSE",
     "docs/验证记录.md",
     "docs/verification-2026-12-14-mount.png",
-    "docs/verification-2026-12-14-live-add.png"
+    "docs/verification-2026-12-14-live-add.png",
+    "docs/verification-2026-12-15-dark-buttons.png"
   ],
   "publishConfig": {
     "access": "public"

@@ -11,6 +11,7 @@ import type { ClientContext } from '../src/client/contracts.js'
 import type { CollectionApi } from '../src/client/api.js'
 import { BoardPage } from '../src/client/board.js'
 import { apply } from '../src/client/index.js'
+import { MCB_CSS } from '../src/client/styles.js'
 import {
   applyFilters,
   attentionCount,
@@ -1000,5 +1001,19 @@ describe('client entry registration', () => {
     expect(effects.length).toBeGreaterThanOrEqual(4)
     // disposing every effect must not throw
     for (const dispose of disposers) dispose()
+  })
+})
+
+describe('theme contrast contract', () => {
+  it('uses the theme-inverting foreground for filled primary and danger buttons', () => {
+    // DSH's brand and error fills invert between light and dark themes. A literal
+    // white foreground disappears on the near-white dark-theme brand fill, so both
+    // filled button variants must use a theme token for their text colour instead.
+    for (const selector of ['.mcb-btn-primary', '.mcb-btn-danger']) {
+      const rule = MCB_CSS.split('\n').find((line) => line.startsWith(selector + ' {'))
+      expect(rule, selector + ' rule exists').toBeTruthy()
+      expect(rule).toContain('color: var(--dsw-alias-bg-base)')
+      expect(rule).not.toMatch(/color:\s*(?:#fff(?:fff)?|white)\b/i)
+    }
   })
 })

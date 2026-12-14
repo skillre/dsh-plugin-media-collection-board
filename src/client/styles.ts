@@ -2,8 +2,10 @@
  * Collection board styles — "a quiet editing room".
  *
  * Every colour comes from a verified DSH theme token (`--dsw-alias-*` /
- * `--dsw-specific-sidebar-fill`) so the page follows light/dark themes. The
- * only literal colours are transparent scrims and white text on the brand fill.
+ * `--dsw-specific-sidebar-fill`) so the page follows light/dark themes. Filled
+ * primary/danger buttons use `bg-base` as their foreground: brand and error
+ * fills invert between light and dark, and so does `bg-base`, while a literal
+ * white text colour disappears on the near-white dark-theme brand fill.
  * Classes are plugin-prefixed with `mcb-` and the sheet is rendered inside the
  * page (and the dock card) so unloading the plugin removes it.
  */
@@ -18,11 +20,11 @@ export const MCB_CSS = `
 .mcb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); cursor: pointer; white-space: nowrap; font-size: 12.5px; line-height: 1; transition: background .12s ease, border-color .12s ease, color .12s ease; }
 .mcb-btn:hover { background: var(--dsw-alias-bg-layer-2); }
 .mcb-btn:disabled { opacity: .5; cursor: default; }
-.mcb-btn-primary { background: var(--dsw-alias-brand-primary); border-color: transparent; color: #ffffff; font-weight: 600; }
+.mcb-btn-primary { background: var(--dsw-alias-brand-primary); border-color: transparent; color: var(--dsw-alias-bg-base); font-weight: 600; }
 .mcb-btn-primary:hover { background: var(--dsw-alias-brand-primary); filter: brightness(1.07); }
 .mcb-btn-ghost { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
 .mcb-btn-ghost:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
-.mcb-btn-danger { background: var(--dsw-alias-state-error-primary); border-color: transparent; color: #ffffff; font-weight: 600; }
+.mcb-btn-danger { background: var(--dsw-alias-state-error-primary); border-color: transparent; color: var(--dsw-alias-bg-base); font-weight: 600; }
 .mcb-btn-sm { height: 26px; padding: 0 8px; font-size: 12px; border-radius: 7px; }
 .mcb-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; flex: none; transition: background .12s ease, color .12s ease; }
 .mcb-iconbtn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
