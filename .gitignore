@@ -13,3 +13,6 @@ release-artifact/
 Thumbs.db
 .idea/
 .vscode/
+
+# Local npm login session (never commit)
+.npm-auth/
