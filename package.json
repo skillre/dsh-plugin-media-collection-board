@@ -1,0 +1,113 @@
+{
+  "name": "@skillre/dsh-plugin-media-collection-board",
+  "version": "0.1.0",
+  "description": "自媒体收藏看板：把社媒收藏变成 DSH 里可阅读、可检索、可归类的个人资料库",
+  "icon": "./icon.svg",
+  "type": "module",
+  "license": "MIT",
+  "author": "skillre",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.2-rc.5 <0.4.0"
+  },
+  "packageManager": "npm@11.21.2",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json",
+    "./client": {
+      "browser": "./lib/client.js",
+      "default": "./lib/client.js"
+    }
+  },
+  "files": [
+    "lib/",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "docs/preview.zh.svg",
+    "docs/开发计划-v0.1.md",
+    "docs/自媒体收藏看板-需求与设计-v0.2.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs/验证记录.md",
+    "docs/verification-2026-12-14-mount.png",
+    "docs/verification-2026-12-14-live-add.png"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skillre/dsh-plugin-media-collection-board.git"
+  },
+  "bugs": {
+    "url": "https://github.com/skillre/dsh-plugin-media-collection-board/issues"
+  },
+  "homepage": "https://github.com/skillre/dsh-plugin-media-collection-board#readme",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis",
+    "media",
+    "collection",
+    "douyin",
+    "抖音",
+    "收藏"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  },
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/build-client.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "test": "npm run build:client && vitest run",
+    "pack:check": "npm run build && publint && npm pack --dry-run --json --ignore-scripts",
+    "check": "npm run typecheck && npm test && npm run pack:check",
+    "prepack": "npm run build",
+    "build:client": "node scripts/build-client.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.13.3",
+    "@types/react": "~18.3.31",
+    "esbuild": "^0.25.0",
+    "jsdom": "^25.0.1",
+    "publint": "^0.3.24",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "5.9.3",
+    "vitest": "^4.1.8"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "zod": "^4.6.7"
+  }
+}

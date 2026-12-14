@@ -1,0 +1,556 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { defaultVideoInfo, importOne, makeTestEnv, waitFor, type TestEnv } from './helpers.js'
+import { ServiceError } from '../src/service.js'
+import type { CommentSnapshot } from '../src/types.js'
+
+const VIDEO_URL = 'https://www.douyin.com/video/7000000000000000001'
+
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  while (cleanups.length > 0) await (cleanups.pop() as () => Promise<void>)()
+})
+
+async function env(options?: Parameters<typeof makeTestEnv>[0]): Promise<TestEnv> {
+  const created = await makeTestEnv(options)
+  cleanups.push(created.cleanup)
+  return created
+}
+
+describe('import → transcript → suggestion', () => {
+  it('previews without writing, then saves first and processes the pipeline', async () => {
+    const e = await env()
+    const preview = await e.service.previewImport(`分享文案 https://www.douyin.com/video/7000000000000000001 值得一看`)
+    expect(preview.candidates).toHaveLength(1)
+    const candidate = preview.candidates[0]!
+    expect(candidate).toMatchObject({
+      kind: 'video',
+      platform: 'douyin',
+      videoId: '7000000000000000001',
+      previewState: 'resolved',
+      title: defaultVideoInfo().title,
+      authorName: '测试博主',
+      canSaveOnly: true,
+    })
+    expect(candidate.capabilities).toEqual({ transcript: true, comments: false })
+    expect(e.service.data.entries).toHaveLength(0)
+
+    const { entryId, taskId } = await importOne(e, VIDEO_URL, '为什么收藏：因为讲得清楚')
+    // Entry exists immediately, before the background work finishes.
+    expect(e.service.data.entries).toHaveLength(1)
+    expect(e.service.data.entries[0]).toMatchObject({ id: entryId, themeId: null, themeSource: 'unsorted', status: { transcript: 'queued' } })
+    expect(e.service.data.entries[0]!.note).toBe('为什么收藏：因为讲得清楚')
+
+    await waitFor(e)
+    const data = e.service.data
+    const entry = data.entries[0]!
+    const task = data.tasks.find((t) => t.id === taskId)!
+    expect(task.state).toBe('succeeded')
+    expect(Object.fromEntries(task.steps.map((s) => [s.key, s.state]))).toEqual({
+      'fetch-info': 'done',
+      media: 'done',
+      transcribe: 'done',
+      comments: 'unavailable',
+      suggest: 'done',
+    })
+    expect(entry.title).toBe(defaultVideoInfo().title)
+    expect(entry.creatorId).toBeTruthy()
+    expect(entry.status).toEqual({ info: 'ready', transcript: 'ready', comments: 'unsupported' })
+    expect(entry.sourceStatus).toBe('resolved')
+    expect(entry.transcript?.source).toBe('speech-transcription')
+    expect(entry.transcript?.providerLabel).toBe('硅基流动 SenseVoice')
+    expect(entry.transcript?.text).toContain('第一段文字')
+    expect(entry.transcript?.paragraphs.length).toBeGreaterThanOrEqual(2)
+    expect(entry.transcript?.paragraphs.every((p) => p.startSeconds === undefined)).toBe(true)
+    expect(entry.suggestion?.status).toBe('ready')
+    expect(entry.suggestion?.candidate).toEqual({ kind: 'new', name: '内容方法' })
+    // Suggestion is only a proposal: no theme created or assigned yet.
+    expect(entry.themeId).toBeNull()
+    expect(data.themes).toHaveLength(0)
+
+    // Temporary media is gone after the task.
+    expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
+    const stats = await e.runtime.media!.directoryStats(e.store.tmpDir)
+    expect(stats.files).toBe(0)
+  })
+
+  it('adopting a new-theme suggestion creates the theme and moves the entry; then re-suggest is blocked', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const suggestion = e.service.data.entries[0]!.suggestion!
+    const adopted = await e.service.adoptSuggestion({ id: suggestion.id })
+    expect(adopted.createdTheme?.name).toBe('内容方法')
+    expect(adopted.previousThemeId).toBeNull()
+    expect(adopted.entry.themeId).toBe(adopted.createdTheme?.id)
+    expect(adopted.entry.themeSource).toBe('adopted')
+    expect(adopted.entry.suggestion?.status).toBe('adopted')
+    expect(e.service.data.themes).toHaveLength(1)
+    await expect(e.service.regenerateSuggestion({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
+    // Adopted suggestion is not replaced by a later refresh.
+    const task = await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.themeId).toBe(adopted.createdTheme?.id)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
+    expect(e.service.data.tasks.find((t) => t.id === task.taskId)?.state).toBe('succeeded')
+  })
+
+  it('reuses an existing theme when the suggestion names one the creator already has', async () => {
+    const e = await env({ runtime: { llm: { async *stream() { yield { type: 'text-delta', index: 0, text: '{"kind":"existing","theme":"商业观察"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } } } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    // The first suggestion names an unknown "existing" theme → treated as a new name.
+    expect(e.service.data.entries[0]!.suggestion?.candidate).toEqual({ kind: 'new', name: '商业观察' })
+    const adopted = await e.service.adoptSuggestion({ id: e.service.data.entries[0]!.suggestion!.id })
+    expect(adopted.createdTheme?.name).toBe('商业观察')
+    // Reset the entry to unclassified and regenerate: the same name now resolves to the existing theme.
+    await e.service.updateEntry({ id: entryId, patch: { themeId: null } })
+    await e.service.regenerateSuggestion({ id: entryId })
+    await waitFor(e)
+    const suggestion = e.service.data.entries[0]!.suggestion!
+    expect(suggestion.candidate).toMatchObject({ kind: 'existing', themeName: '商业观察', themeId: adopted.createdTheme?.id })
+    const again = await e.service.adoptSuggestion({ id: suggestion.id })
+    expect(again.createdTheme).toBeUndefined()
+    expect(e.service.data.themes).toHaveLength(1)
+  })
+
+  it('keeps a stale suggestion when the transcript changes, and does not auto-assign', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
+    const refresh = await e.service.refreshEntry({ id: entryId, parts: ['transcript'] })
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.transcript?.version).toBe(2)
+    expect(entry.themeId).toBeNull()
+    // The refresh task only included media+transcribe; the suggestion was marked stale, not adopted.
+    expect(entry.suggestion?.status).toBe('stale')
+    expect(e.service.data.tasks.find((t) => t.id === refresh.taskId)?.state).toBe('succeeded')
+    // A refresh of 'suggest' regenerates it for the new transcript.
+    await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
+    expect(e.service.data.entries[0]!.suggestion?.transcriptVersion).toBe(2)
+  })
+
+  it('a manual classification wins: no further suggestion overwrites it', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    const theme = await e.service.createTheme({ creatorId: entry.creatorId!, name: '我的主题' })
+    const updated = await e.service.updateEntry({ id: entryId, patch: { themeId: theme.id, starred: true, note: '我的笔记' } })
+    expect(updated.themeId).toBe(theme.id)
+    expect(updated.themeSource).toBe('manual')
+    expect(updated.suggestion?.status).toBe('dismissed')
+    // Refreshing the transcript must not move a manually-classified entry.
+    await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.themeId).toBe(theme.id)
+    expect(e.service.data.entries[0]!.note).toBe('我的笔记')
+    expect(e.service.data.entries[0]!.starred).toBe(true)
+  })
+})
+
+describe('dedupe, persistence and deletion', () => {
+  it('merges repeated imports by video id, not by title', async () => {
+    const e = await env()
+    const first = await e.service.confirmImport({
+      picks: [{ url: VIDEO_URL, kind: 'video', videoId: '7000000000000000001' }],
+      requestId: 'same-request',
+    })
+    expect(first.createdIds).toHaveLength(1)
+    await waitFor(e)
+    const second = await e.service.confirmImport({
+      picks: [{ url: 'https://v.douyin.com/other/', kind: 'video', videoId: '7000000000000000001' }],
+    })
+    expect(second.createdIds).toHaveLength(0)
+    expect(second.existingIds).toEqual(first.createdIds)
+    expect(e.service.data.entries).toHaveLength(1)
+    // Same request key replays without creating a second task or entry.
+    const replay = await e.service.confirmImport({
+      picks: [{ url: VIDEO_URL, kind: 'video', videoId: '7000000000000000001' }],
+      requestId: 'same-request',
+    })
+    expect(replay).toMatchObject({ createdIds: first.createdIds, existingIds: [], taskIds: [] })
+    expect(e.service.data.entries).toHaveLength(1)
+  })
+
+  it('keeps the saved link when metadata fails and upgrades the entry when a later import supplies the video id', async () => {
+    const e = await env({ runtime: { resolveVideo: async () => { throw new Error('offline') } } })
+    const SHORT = 'https://v.douyin.com/offlineShort/'
+    const saved = await e.service.confirmImport({ picks: [{ url: SHORT, kind: 'video' }] })
+    await waitFor(e)
+    let entry = e.service.data.entries[0]!
+    expect(entry.url).toBe('https://v.douyin.com/offlineShort')
+    expect(entry.videoId).toBeUndefined()
+    expect(entry.status.info).toBe('failed')
+    expect(e.service.data.tasks.find((t) => t.id === saved.taskIds[0])?.state).toBe('failed')
+    const again = await e.service.confirmImport({ picks: [{ url: SHORT, kind: 'video', videoId: '7000000000000000001' }] })
+    expect(again.createdIds).toEqual([])
+    expect(again.existingIds).toEqual(saved.createdIds)
+    entry = e.service.data.entries[0]!
+    expect(entry.videoId).toBe('7000000000000000001')
+    expect(entry.canonicalKey).toBe('video:douyin:7000000000000000001')
+  })
+
+  it('persists notes, stars and themes across store reopen', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e, VIDEO_URL, 'initial')
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    const theme = await e.service.createTheme({ creatorId: entry.creatorId!, name: '商业观察' })
+    await e.service.updateEntry({ id: entryId, patch: { note: '持久化笔记', starred: true, themeId: theme.id } })
+    // Re-open the same directory through a fresh LibraryStore.
+    const { LibraryStore } = await import('../src/store.js')
+    const store2 = await LibraryStore.open({ dataDir: e.dataDir })
+    const data2 = store2.snapshot()
+    expect(data2.entries[0]!.note).toBe('持久化笔记')
+    expect(data2.entries[0]!.starred).toBe(true)
+    expect(data2.themes[0]!.name).toBe('商业观察')
+    await store2.close()
+  })
+
+  it('deleting an entry removes local data and conversation links but keeps other entries', async () => {
+    const e = await env()
+    const { entryId, taskId } = await importOne(e)
+    await waitFor(e)
+    await e.service.linkConversation({ sessionId: 'session-1', scope: { kind: 'entry', entryId }, title: '分析' })
+    expect(e.service.getEntryDetail(entryId)?.conversations).toHaveLength(1)
+    const removed = await e.service.deleteEntry({ id: entryId })
+    expect(removed.removedConversationLinks).toBe(1)
+    expect(e.service.getEntryDetail(entryId)).toBeNull()
+    expect(e.service.data.tasks.some((t) => t.id === taskId)).toBe(false)
+    expect(e.service.data.conversations).toHaveLength(0)
+    await expect(e.service.deleteEntry({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
+  })
+})
+
+describe('themes', () => {
+  it('creates at most one same-name theme per creator, renames in place, reorders and merges', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const creatorId = e.service.data.entries[0]!.creatorId!
+    const a = await e.service.createTheme({ creatorId, name: '商业观察' })
+    const again = await e.service.createTheme({ creatorId, name: ' #商业观察 ' })
+    expect(again.id).toBe(a.id)
+    const b = await e.service.createTheme({ creatorId, name: '内容方法' })
+    await e.service.updateEntry({ id: entryId, patch: { themeId: a.id } })
+    const reordered = await e.service.reorderThemes({ creatorId, orderedIds: [b.id, a.id] })
+    expect(reordered.map((t) => t.id)).toEqual([b.id, a.id])
+    const renamed = await e.service.renameTheme({ id: a.id, name: '内容方法' })
+    expect(renamed.id).toBe(b.id) // same creator + same name merges
+    expect(e.service.data.entries[0]!.themeId).toBe(b.id)
+    expect(e.service.data.themes).toHaveLength(1)
+  })
+
+  it('deleting a theme never deletes entries: unsorted or moved to another theme', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const creatorId = e.service.data.entries[0]!.creatorId!
+    const a = await e.service.createTheme({ creatorId, name: 'A' })
+    const b = await e.service.createTheme({ creatorId, name: 'B' })
+    await e.service.updateEntry({ id: entryId, patch: { themeId: a.id } })
+    const moved = await e.service.deleteTheme({ id: a.id, moveTo: { kind: 'theme', themeId: b.id } })
+    expect(moved.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.themeId).toBe(b.id)
+    expect(e.service.data.entries).toHaveLength(1)
+    const unsorted = await e.service.deleteTheme({ id: b.id, moveTo: { kind: 'unsorted' } })
+    expect(unsorted.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.themeId).toBeNull()
+    expect(e.service.data.entries[0]!.themeSource).toBe('unsorted')
+    expect(e.service.data.themes).toHaveLength(0)
+  })
+
+  it('refuses moving entries into another creator’s theme', async () => {
+    let calls = 0
+    const e = await env({
+      runtime: {
+        resolveVideo: async (url: string) => {
+          calls += 1
+          const id = url.match(/video\/(\d+)/)?.[1] ?? String(calls)
+          return defaultVideoInfo({ videoId: id, authorName: id === '1' ? '甲博主' : '乙博主' })
+        },
+      },
+    })
+    const a = await e.service.confirmImport({ picks: [{ url: 'https://www.douyin.com/video/1', kind: 'video', videoId: '1' }] })
+    await waitFor(e)
+    const b = await e.service.confirmImport({ picks: [{ url: 'https://www.douyin.com/video/2', kind: 'video', videoId: '2' }] })
+    await waitFor(e)
+    const entryA = e.service.data.entries.find((x) => x.id === a.createdIds[0])!
+    const entryB = e.service.data.entries.find((x) => x.id === b.createdIds[0])!
+    expect(entryA.creatorId).not.toBe(entryB.creatorId)
+    const themeB = await e.service.createTheme({ creatorId: entryB.creatorId!, name: 'B的主题' })
+    await expect(
+      e.service.deleteTheme({ id: (await e.service.createTheme({ creatorId: entryA.creatorId!, name: 'A的主题' })).id, moveTo: { kind: 'theme', themeId: themeB.id } }),
+    ).rejects.toBeInstanceOf(ServiceError)
+    await expect(e.service.updateEntry({ id: entryA.id, patch: { themeId: themeB.id } })).rejects.toBeInstanceOf(ServiceError)
+  })
+})
+
+describe('transcription fallback and recovery', () => {
+  it('skips a provider without a key and records the actual backup provider', async () => {
+    const e = await env({
+      runtime: {
+        resolveCredential: async (ref) => (ref.endsWith(':backup') ? 'backup-key' : undefined),
+      },
+    })
+    await e.service.updateSettings({
+      patch: {
+        transcription: {
+          providers: [
+            { ...(await import('./helpers.js')).SILICONFLOW },
+            { ...(await import('./helpers.js')).BACKUP_PROVIDER },
+          ],
+        },
+      },
+    })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.status.transcript).toBe('ready')
+    expect(entry.transcript?.providerLabel).toBe('备用转写')
+    expect(entry.transcript?.model).toBe('whisper-backup')
+    expect(entryId).toBeTruthy()
+    const task = e.service.data.tasks.find((t) => t.entryId === entryId)!
+    expect(task.steps.find((s) => s.key === 'transcribe')?.detail).toContain('备用转写')
+  })
+
+  it('keeps the old transcript when a refresh fails, then retries only the failed step', async () => {
+    const e = await env()
+    const { entryId, taskId } = await importOne(e)
+    await waitFor(e)
+    const oldTranscript = e.service.data.entries[0]!.transcript!
+    const oldText = oldTranscript.text
+    await e.service.updateEntry({ id: entryId, patch: { note: '不能丢的笔记', starred: true } })
+
+    const failing = e.runtime.transcribeAudio!
+    e.runtime.transcribeAudio = (async () => {
+      throw new Error('temporary outage')
+    }) as never
+    const refresh = await e.service.refreshEntry({ id: entryId, parts: ['transcript'] })
+    await waitFor(e)
+    const afterFail = e.service.data.entries[0]!
+    expect(afterFail.transcript?.text).toBe(oldText)
+    expect(afterFail.status.transcript).toBe('ready')
+    expect(afterFail.note).toBe('不能丢的笔记')
+    expect(afterFail.starred).toBe(true)
+    const failedTask = e.service.data.tasks.find((t) => t.id === refresh.taskId)!
+    expect(failedTask.state).toBe('partial')
+    expect(failedTask.steps.find((s) => s.key === 'transcribe')?.state).toBe('failed')
+    // Only the failed step may be retried.
+    await expect(e.service.retryTaskStep({ taskId: refresh.taskId, step: 'media' })).rejects.toBeInstanceOf(ServiceError)
+    e.runtime.transcribeAudio = failing
+    await e.service.retryTaskStep({ taskId: refresh.taskId, step: 'transcribe' })
+    await waitFor(e)
+    const retried = e.service.data.tasks.find((t) => t.id === refresh.taskId)!
+    expect(retried.state).toBe('succeeded')
+    expect(retried.steps.find((s) => s.key === 'transcribe')?.state).toBe('done')
+    expect(e.service.data.entries[0]!.transcript?.version).toBe((oldTranscript.version ?? 1) + 1)
+    expect(e.service.data.entries[0]!.status.transcript).toBe('ready')
+    expect(taskId).toBeTruthy()
+  })
+
+
+  it('fails fast with a dependency hint when ffmpeg cannot run, without downloading, and never leaves 处理中', async () => {
+    const { makeFakeMedia } = await import('./helpers.js')
+    const media = makeFakeMedia()
+    let downloads = 0
+    media.checkFfmpeg = async () => ({ available: false, message: 'ffmpeg 无法正常运行' })
+    media.downloadMedia = async () => {
+      downloads += 1
+      throw new Error('should not download')
+    }
+    const e = await env({ runtime: { media } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(downloads).toBe(0)
+    const entry = e.service.data.entries[0]!
+    expect(entry.status.transcript).toBe('failed')
+    expect(entry.transcript?.error?.category).toBe('dependency-missing')
+    expect(entry.transcript?.error?.nextAction).toBe('settings-environment')
+    expect(entry.transcript?.text).toBe('')
+    const task = e.service.data.tasks.find((t) => t.entryId === entryId)!
+    expect(task.steps.find((s) => s.key === 'media')?.error?.category).toBe('dependency-missing')
+    expect(task.steps.find((s) => s.key === 'transcribe')?.state).toBe('skipped')
+    expect(task.state).not.toBe('running')
+    expect(existsSync(join(e.store.tmpDir, task.id))).toBe(false)
+  })
+
+  it('marks the transcript unavailable when no provider is configured and still succeeds the task', async () => {
+    const e = await env()
+    await e.service.updateSettings({ patch: { transcription: { providers: [] } } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.status.transcript).toBe('unavailable')
+    expect(entry.status.transcript).not.toBe('ready')
+    expect(entry.transcript?.text ?? '').toBe('')
+    expect(entry.transcript?.error?.nextAction).toBe('settings-transcription')
+    const task = e.service.data.tasks.find((t) => t.entryId === entryId)!
+    expect(task.state).toBe('succeeded')
+    expect(task.steps.find((s) => s.key === 'transcribe')?.state).toBe('unavailable')
+    expect(e.service.data.entries[0]!.url).toBeTruthy()
+  })
+
+  it('cancels an in-flight task and cleans its temp dir', async () => {
+    const e = await env()
+    const original = e.runtime.transcribeAudio!
+    let abortedSeen = false
+    e.runtime.transcribeAudio = ((req: { signal?: AbortSignal }) => {
+      return new Promise((_resolve, reject) => {
+        req.signal?.addEventListener('abort', () => {
+          abortedSeen = true
+          const error = new Error('已取消')
+          error.name = 'AbortError'
+          reject(error)
+        })
+      })
+    }) as never
+    const { entryId } = await importOne(e)
+    const taskId = e.service.data.entries.find((x) => x.id === entryId)!.lastTaskId!
+    // Wait until the transcribe step is actually running.
+    for (let i = 0; i < 200; i += 1) {
+      const task = e.service.data.tasks.find((t) => t.id === taskId)
+      const step = task?.steps.find((s) => s.key === 'transcribe')
+      if (step?.state === 'running') break
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    const cancelled = await e.service.cancelTask({ taskId })
+    expect(cancelled.task.state).toBe('cancelled')
+    await waitFor(e)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(abortedSeen).toBe(true)
+    expect(e.service.data.tasks.find((t) => t.id === taskId)?.state).toBe('cancelled')
+    expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
+    e.runtime.transcribeAudio = original
+  })
+
+  it('returns comments only when a provider supplies them, never fabricating zero', async () => {
+    const noCapability = await env()
+    await importOne(noCapability)
+    await waitFor(noCapability)
+    expect(noCapability.service.data.entries[0]!.status.comments).toBe('unsupported')
+    expect(noCapability.service.data.entries[0]!.commentSnapshots).toHaveLength(0)
+
+    const snapshot: CommentSnapshot = {
+      id: 'cs_1',
+      collectedAt: '2026-12-14T13:30:00.000Z',
+      sortBasis: 'likes',
+      sortLabel: '按点赞数排序',
+      providerId: 'test-comments',
+      providerLabel: '测试评论服务',
+      totalVisible: 2,
+      items: [
+        { rank: 1, text: '这条评论里有一个独特词条', author: '甲', likesText: '1.2 万' },
+        { rank: 2, text: '第二条评论', author: '乙', pinned: true },
+      ],
+    }
+    const withCapability = await env({ comments: snapshot })
+    await importOne(withCapability)
+    await waitFor(withCapability)
+    const entry = withCapability.service.data.entries[0]!
+    expect(entry.status.comments).toBe('ready')
+    expect(entry.commentSnapshots).toHaveLength(1)
+    expect(entry.commentSnapshots[0]!.items).toHaveLength(2)
+    expect(entry.commentSnapshots[0]!.sortLabel).toBe('按点赞数排序')
+  })
+})
+
+describe('search, snapshot and conversations', () => {
+  it('searches transcript paragraphs, notes and comments with scope + snippets', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e, VIDEO_URL, '这条为什么值得收藏')
+    await waitFor(e)
+    await e.service.applyCommentsSnapshot(entryId, {
+      id: 'cs_search',
+      collectedAt: '2026-12-14T13:30:00.000Z',
+      sortBasis: 'platform-hot',
+      sortLabel: '按平台热门排序',
+      providerId: 'p',
+      providerLabel: '提供方',
+      totalVisible: 1,
+      items: [{ rank: 1, text: '评论区里也有独特线索', author: '甲' }],
+    })
+    const transcriptHit = e.service.search({ query: '第二段文字', scope: { kind: 'all' } })
+    expect(transcriptHit.items).toHaveLength(1)
+    expect(transcriptHit.items[0]!.matches[0]).toMatchObject({ field: 'transcript', paragraphIndex: 1 })
+    expect(transcriptHit.items[0]!.matches[0]!.snippet).toContain('第二段文字')
+    expect(transcriptHit.items[0]!.path).toEqual(['抖音', '测试博主', '待整理'])
+
+    const noteHit = e.service.search({ query: '值得收藏', scope: { kind: 'all' } })
+    expect(noteHit.items[0]!.matches.some((m) => m.field === 'note')).toBe(true)
+    const commentHit = e.service.search({ query: '独特线索', scope: { kind: 'unsorted' } })
+    expect(commentHit.items[0]!.matches[0]).toMatchObject({ field: 'comments', commentRank: 1 })
+    const wrongScope = e.service.search({ query: '独特线索', scope: { kind: 'channel', platform: 'other' } })
+    expect(wrongScope.total).toBe(0)
+    expect(e.service.search({ query: '不存在的词', scope: { kind: 'all' } }).total).toBe(0)
+
+    const snap = await e.service.snapshot()
+    expect(snap.counts.all).toBe(1)
+    expect(snap.counts.byCreator).toBeTruthy()
+    expect(snap.entries[0]!.notePreview).toBe('这条为什么值得收藏')
+    expect(snap.health.items.length).toBeGreaterThan(0)
+    expect(snap.capabilities[0]!.platform).toBe('douyin')
+    expect(JSON.stringify(snap)).not.toContain('test-key')
+  })
+
+  it('builds entry and range conversation context cards and records links', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entryContext = await e.service.conversationContext({ entryId })
+    expect(entryContext.title).toContain('测试视频')
+    expect(entryContext.card).toContain('正在讨论')
+    expect(entryContext.card).toContain('待整理')
+    expect(entryContext.card).toContain('collection_read_entry')
+    expect(entryContext.card).toContain('第三方')
+    expect(entryContext.openingMessage).toContain('分析这条视频。')
+    expect(entryContext.card).not.toContain('第一段文字')
+
+    const rangeContext = await e.service.conversationContext({ scope: { kind: 'all' } })
+    expect(rangeContext.card).toContain('当前范围')
+    expect(rangeContext.card).toContain('不包含搜索关键词或筛选条件')
+    expect(rangeContext.openingMessage).toBe(rangeContext.card)
+    expect(rangeContext.completeness).toContain('1 条')
+
+    const { link } = await e.service.linkConversation({ sessionId: 'sess-1', scope: { kind: 'entry', entryId }, title: '分析 · 测试视频' })
+    expect(link.sessionId).toBe('sess-1')
+    expect(e.service.getEntryDetail(entryId)?.conversations).toHaveLength(1)
+    // Re-linking the same session updates the same record.
+    await e.service.linkConversation({ sessionId: 'sess-1', scope: { kind: 'entry', entryId }, title: '分析（新标题）' })
+    expect(e.service.listConversations().conversations).toHaveLength(1)
+    expect(e.service.listConversations().conversations[0]!.title).toBe('分析（新标题）')
+    await e.service.deleteEntry({ id: entryId })
+    await expect(e.service.linkConversation({ sessionId: 'sess-2', scope: { kind: 'entry', entryId }, title: 'x' })).rejects.toBeInstanceOf(ServiceError)
+    await expect(e.service.conversationContext({ entryId })).rejects.toBeInstanceOf(ServiceError)
+  })
+
+  it('settings update validates and does not expose or store credentials', async () => {
+    const e = await env()
+    const written: string[] = []
+    e.runtime.setCredential = async (ref, value) => {
+      written.push(`${ref}=${value}`)
+    }
+    await expect(e.service.setCredential('other:ns', 'secret')).rejects.toBeInstanceOf(ServiceError)
+    const result = await e.service.setCredential('media-collection-board:custom', 'secret-value')
+    expect(result).toBeTruthy()
+    expect(written).toEqual(['media-collection-board:custom=secret-value'])
+    expect(JSON.stringify(e.service.data)).not.toContain('secret-value')
+    await expect(e.service.updateSettings({ patch: { autoSuggest: false } })).resolves.toBeTruthy()
+    expect(e.service.data.settings.autoSuggest).toBe(false)
+    await expect(
+      e.service.updateSettings({
+        patch: { transcription: { providers: [{ id: 'x', kind: 'openai-compatible', label: 'X', enabled: true, baseUrl: 'not a url', model: 'm', credentialRef: 'media-collection-board:x' }] } },
+      }),
+    ).rejects.toBeInstanceOf(ServiceError)
+    const view = await e.service.settingsView()
+    expect(view.health.ffmpeg.status).toBe('ok')
+    expect(view.credentialRefs).toContain('media-collection-board:siliconflow')
+    expect(view.dataDir).toBe(e.dataDir)
+  })
+})

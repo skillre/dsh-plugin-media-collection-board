@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" role="img" aria-label="Media Collection Board in DSH">
+  <defs>
+    <linearGradient id="pv-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c222b"/>
+      <stop offset="1" stop-color="#11151b"/>
+    </linearGradient>
+    <linearGradient id="pv-paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232a34"/>
+      <stop offset="1" stop-color="#1a2028"/>
+    </linearGradient>
+    <filter id="pv-shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#000000" flood-opacity="0.42"/>
+    </filter>
+    <style>
+      .t { font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif; fill: #e8edf3; }
+      .m { font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif; fill: #8b97a6; }
+      .a { font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif; fill: #7ca6f0; }
+    </style>
+  </defs>
+  <rect width="1280" height="600" rx="24" fill="url(#pv-bg)"/>
+  <!-- app frame -->
+  <rect x="24" y="24" width="1232" height="552" rx="16" fill="#161b22" stroke="#303a46" stroke-width="1"/>
+  <!-- left sidebar: DSH nav -->
+  <rect x="24" y="24" width="132" height="552" rx="16" fill="#12171d"/>
+  <text x="44" y="60" class="m" font-size="12">DSH</text>
+  <rect x="40" y="82" width="100" height="32" rx="8" fill="#232d3a"/>
+  <text x="56" y="103" class="t" font-size="13">对话</text>
+  <rect x="40" y="122" width="100" height="32" rx="8" fill="#1d2838" stroke="#37527a" stroke-width="1"/>
+  <rect x="40" y="126" width="3" height="24" rx="1.5" fill="#5a94f5"/>
+  <rect x="54" y="133" width="12" height="12" rx="3" fill="none" stroke="#7ca6f0" stroke-width="1.4"/>
+  <path d="M61 131v7l-2-1.5-2 1.5v-7" fill="none" stroke="#7ca6f0" stroke-width="1.2"/>
+  <text x="74" y="143" class="t" font-size="13">收藏看板</text>
+  <text x="44" y="188" class="m" font-size="11">工作区</text>
+  <!-- board surface -->
+  <rect x="156" y="24" width="1100" height="552" rx="16" fill="#181d24"/>
+  <!-- top bar -->
+  <text x="186" y="64" class="t" font-size="20" font-weight="600">收藏看板</text>
+  <rect x="330" y="42" width="380" height="32" rx="8" fill="#1f2630" stroke="#323d4b" stroke-width="1"/>
+  <text x="346" y="63" class="m" font-size="12">搜索标题、文字稿、笔记、评论…</text>
+  <rect x="730" y="42" width="72" height="32" rx="8" fill="#202833"/>
+  <text x="746" y="63" class="t" font-size="12">任务 1</text>
+  <rect x="814" y="42" width="98" height="32" rx="8" fill="#202833"/>
+  <text x="830" y="63" class="t" font-size="12">问这份收藏</text>
+  <rect x="924" y="42" width="120" height="32" rx="8" fill="#2f6fd0"/>
+  <text x="942" y="63" fill="#ffffff" font-size="13" font-family="-apple-system, 'PingFang SC', sans-serif">+ 添加内容</text>
+  <!-- tree -->
+  <rect x="172" y="94" width="212" height="466" rx="12" fill="url(#pv-paper)" stroke="#2b3542" stroke-width="1"/>
+  <text x="192" y="124" class="t" font-size="13" font-weight="600">全部收藏</text><text x="348" y="124" class="m" font-size="12">28</text>
+  <text x="192" y="152" class="t" font-size="13">待整理</text><text x="348" y="152" class="m" font-size="12">6</text>
+  <text x="192" y="188" class="m" font-size="11">▾ 抖音</text><text x="348" y="188" class="m" font-size="12">28</text>
+  <text x="208" y="216" class="t" font-size="13">▾ 小Lin说</text><text x="348" y="216" class="m" font-size="12">12</text>
+  <rect x="200" y="230" width="176" height="30" rx="7" fill="#223349"/>
+  <rect x="200" y="234" width="3" height="22" rx="1.5" fill="#5a94f5"/>
+  <text x="222" y="250" class="t" font-size="12">商业观察</text><text x="348" y="250" class="m" font-size="12">7</text>
+  <text x="222" y="278" class="m" font-size="12">内容方法</text><text x="348" y="278" class="m" font-size="12">5</text>
+  <text x="208" y="310" class="m" font-size="13">▸ 数码老王</text><text x="348" y="310" class="m" font-size="12">9</text>
+  <text x="192" y="346" class="m" font-size="13">▸ 技术拆解</text><text x="348" y="346" class="m" font-size="12">7</text>
+  <line x1="190" y1="510" x2="366" y2="510" stroke="#2b3542"/>
+  <text x="192" y="534" class="m" font-size="11">同一档案一份本机资料库</text>
+  <!-- list -->
+  <text x="408" y="116" class="m" font-size="12">抖音 › 小Lin说 › 商业观察</text>
+  <text x="892" y="116" class="m" font-size="12">7 条</text>
+  <rect x="408" y="132" width="54" height="24" rx="6" fill="#223349"/><text x="416" y="148" class="a" font-size="11">已就绪</text>
+  <rect x="470" y="132" width="84" height="24" rx="6" fill="#1f2630" stroke="#323d4b"/><text x="480" y="148" class="m" font-size="11">最近收藏 ▾</text>
+  <!-- cards -->
+  <g filter="url(#pv-shadow)">
+    <rect x="408" y="172" width="486" height="112" rx="12" fill="url(#pv-paper)" stroke="#2b3542"/>
+    <rect x="426" y="190" width="58" height="78" rx="8" fill="#33465e"/>
+    <rect x="438" y="202" width="34" height="42" rx="4" fill="#587ca5" opacity="0.8"/>
+    <text x="504" y="212" class="t" font-size="15" font-weight="600">为什么这家公司能把内容做成生意？</text>
+    <text x="504" y="238" class="m" font-size="12">小Lin说 · 商业观察 · 今天 21:12</text>
+    <circle cx="510" cy="260" r="3" fill="#69c48c"/><text x="520" y="264" class="m" font-size="11">文字稿就绪 · 主题建议：商业观察</text>
+  </g>
+  <g filter="url(#pv-shadow)">
+    <rect x="408" y="300" width="486" height="112" rx="12" fill="url(#pv-paper)" stroke="#2b3542"/>
+    <rect x="426" y="318" width="58" height="78" rx="8" fill="#403a5a"/>
+    <rect x="438" y="330" width="34" height="42" rx="4" fill="#7773a8" opacity="0.8"/>
+    <text x="504" y="340" class="t" font-size="15" font-weight="600">一条视频的选题，怎么判断值不值得追？</text>
+    <text x="504" y="366" class="m" font-size="12">数码老王 · 待整理 · 昨天</text>
+    <circle cx="510" cy="388" r="3" fill="#d8b45f"/><text x="520" y="392" class="m" font-size="11">文字稿暂不可用 · 暂无可用模型</text>
+  </g>
+  <!-- reading panel -->
+  <rect x="910" y="94" width="330" height="466" rx="14" fill="url(#pv-paper)" stroke="#2b3542"/>
+  <text x="932" y="124" class="t" font-size="15" font-weight="600">为什么这家公司能把内容</text>
+  <text x="932" y="146" class="t" font-size="15" font-weight="600">做成生意？</text>
+  <text x="932" y="172" class="m" font-size="12">抖音 · 小Lin说 · 商业观察</text>
+  <rect x="932" y="190" width="104" height="30" rx="8" fill="#223349" stroke="#37527a"/>
+  <text x="946" y="210" class="a" font-size="12">让 DSH 分析</text>
+  <rect x="1048" y="190" width="72" height="30" rx="8" fill="#20262f"/><text x="1060" y="210" class="m" font-size="12">文字稿</text>
+  <rect x="1126" y="190" width="62" height="30" rx="8" fill="#1c222b"/><text x="1138" y="210" class="m" font-size="12">评论</text>
+  <rect x="932" y="236" width="286" height="1" fill="#2b3542"/>
+  <text x="932" y="264" class="m" font-size="12">语音转写 · 硅基流动 SenseVoice</text>
+  <text x="932" y="294" class="t" font-size="14">很多人问我，为什么同样做内容，</text>
+  <text x="932" y="320" class="t" font-size="14">有的账号能变成一家公司，有的</text>
+  <text x="932" y="346" class="t" font-size="14">只能停在流量里。</text>
+  <text x="932" y="376" class="m" font-size="12">由语音自动转写，可能存在错字</text>
+  <rect x="932" y="404" width="286" height="1" fill="#2b3542"/>
+  <text x="932" y="432" class="m" font-size="12">热门评论</text>
+  <text x="932" y="456" class="m" font-size="12">当前没有可用的评论采集能力</text>
+  <rect x="932" y="492" width="150" height="34" rx="8" fill="#232a34" stroke="#323d4b"/>
+  <text x="948" y="514" class="t" font-size="12">我的笔记 · 自动保存</text>
+</svg>

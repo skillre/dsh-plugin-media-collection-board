@@ -1,0 +1,9 @@
+# One Host row for this bundle. The Host half owns the per-profile local
+# library (`<profile>/media-collection-board/library.json`), the exact
+# Connection route `POST /api/media-collection`, the durable task runner and
+# the DSH tools. The Client half of the same package registers the left-sidebar
+# entry and the full-width board page.
+- insert:
+    - id: skillre-media-collection-board
+      name: '@skillre/dsh-plugin-media-collection-board'
+      config: {}
