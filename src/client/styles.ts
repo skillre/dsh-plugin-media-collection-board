@@ -62,6 +62,17 @@ export const MCB_CSS = `
 .mcb-notice[data-tone="warn"] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
 .mcb-notice-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.55; }
 
+/* ---- transient toast ("dynamic island"): floats over the main area ---- */
+.mcb-island-wrap { position: absolute; top: 12px; left: 50%; z-index: 70; display: flex; justify-content: center; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); pointer-events: none; }
+.mcb-island { pointer-events: auto; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 34px; padding: 6px 6px 6px 11px; border-radius: 999px; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); box-shadow: 0 14px 34px -12px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .14), inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 20%, transparent); font-size: 12.5px; line-height: 1.45; animation: mcb-island-in .28s cubic-bezier(.22, .86, .26, 1.16); }
+.mcb-island-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--dsw-alias-bg-base) 16%, transparent); color: var(--dsw-alias-bg-base); }
+.mcb-island-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.mcb-island-bang { font-size: 12px; font-weight: 700; line-height: 1; }
+.mcb-island-text { min-width: 0; max-width: min(600px, calc(100vw - 110px)); overflow-wrap: anywhere; }
+.mcb-island-close { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: .58; transition: background .12s ease, opacity .12s ease; }
+.mcb-island-close:hover { opacity: 1; background: color-mix(in srgb, var(--dsw-alias-bg-base) 15%, transparent); }
+.mcb-island-close:focus-visible { outline: 2px solid var(--dsw-alias-bg-base); outline-offset: 1px; opacity: 1; }
+
 /* ---- three-column layout ---- */
 .mcb-main { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
 .mcb-tree { width: 240px; flex: none; overflow: auto; padding: 10px 8px 40px; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base)); }
@@ -363,6 +374,7 @@ export const MCB_CSS = `
 @keyframes mcb-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes mcb-slide-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 @keyframes mcb-progress { 0% { left: -34%; } 100% { left: 100%; } }
+@keyframes mcb-island-in { 0% { opacity: 0; transform: translateY(-10px) scale(.84); } 58% { opacity: 1; transform: translateY(0) scale(1.025); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
 
 @media (max-width: 1099px) {
   .mcb-tree { width: 220px; }

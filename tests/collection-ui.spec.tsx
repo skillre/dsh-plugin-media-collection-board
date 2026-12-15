@@ -986,7 +986,13 @@ describe('Settings / tasks / add-content smoke', () => {
     expect(arg.picks[0].url).toBe('https://www.douyin.com/video/123')
     expect(typeof arg.requestId).toBe('string')
     expect(arg.requestId.length).toBeGreaterThan(3)
-    await screen.findByText('已收藏，正在生成文字稿与评论')
+    const toastText = await screen.findByText('已收藏，正在生成文字稿与评论')
+    const island = toastText.closest('.mcb-island')
+    expect(island).not.toBeNull()
+    expect(island?.closest('.mcb-main')).not.toBeNull()
+    expect(island?.getAttribute('role')).toBe('status')
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+    await waitFor(() => expect(screen.queryByText('已收藏，正在生成文字稿与评论')).toBeNull())
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -1163,5 +1169,21 @@ describe('theme contrast contract', () => {
       expect(rule).toContain('color: var(--dsw-alias-bg-base)')
       expect(rule).not.toMatch(/color:\s*(?:#fff(?:fff)?|white)\b/i)
     }
+  })
+})
+
+describe('dynamic island toast contract', () => {
+  it('floats the transient notice over the main area with contrast-safe inversion and an entrance motion', () => {
+    const wrap = MCB_CSS.split('\n').find((line) => line.startsWith('.mcb-island-wrap {'))
+    expect(wrap).toBeTruthy()
+    expect(wrap).toContain('position: absolute')
+    expect(wrap).toContain('left: 50%')
+    expect(wrap).toContain('transform: translateX(-50%)')
+    const island = MCB_CSS.split('\n').find((line) => line.startsWith('.mcb-island {'))
+    expect(island).toContain('background: var(--dsw-alias-label-primary)')
+    expect(island).toContain('color: var(--dsw-alias-bg-base)')
+    expect(island).toContain('border-radius: 999px')
+    expect(MCB_CSS).toContain('@keyframes mcb-island-in')
+    expect(MCB_CSS).toContain('animation: mcb-island-in')
   })
 })

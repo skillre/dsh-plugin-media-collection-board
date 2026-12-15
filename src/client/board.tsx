@@ -26,6 +26,7 @@ import { SettingsPage } from './settings.js'
 import { TasksDrawer } from './tasks.js'
 import { consumeBoardIntent, subscribeBoardIntent, type BoardNavIntent } from './nav.js'
 import {
+  IconCheck,
   IconClose,
   IconCopy,
   IconFilter,
@@ -411,6 +412,7 @@ type BoardDialog =
   | null
 
 interface NoticeState {
+  id: number
   kind: 'ok' | 'error' | 'info' | 'warn'
   text: string
 }
@@ -564,6 +566,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   const tasksOpenRef = React.useRef(false)
   tasksOpenRef.current = tasksOpen
   const [notice, setNotice] = React.useState<NoticeState | null>(null)
+  const noticeSeqRef = React.useRef(0)
   const [treeOpen, setTreeOpen] = React.useState(false)
   const [filterPanel, setFilterPanel] = React.useState(false)
   const [askBusy, setAskBusy] = React.useState(false)
@@ -574,7 +577,8 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   const [helpOpen, setHelpOpen] = React.useState(false)
 
   const notify = React.useCallback((kind: NoticeState['kind'], text: string): void => {
-    setNotice({ kind, text })
+    noticeSeqRef.current += 1
+    setNotice({ id: noticeSeqRef.current, kind, text })
   }, [])
 
   // auto-dismiss non-error notices
@@ -1465,18 +1469,6 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className="mcb-notice"
-          data-tone={notice.kind}
-          role={notice.kind === 'error' ? 'alert' : 'status'}
-        >
-          <span className="mcb-notice-text">{notice.text}</span>
-          <button type="button" className="mcb-iconbtn" aria-label="关闭提示" title="关闭提示" onClick={() => setNotice(null)}>
-            <IconClose size={14} />
-          </button>
-        </div>
-      ) : null}
       {loadError ? (
         <div className="mcb-notice" data-tone="warn" role="status">
           <span className="mcb-notice-text">刷新资料库失败：{loadError}（当前显示上次读取的内容）</span>
@@ -1860,6 +1852,37 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               themes={themes}
             />
           </React.Fragment>
+        ) : null}
+
+        {notice ? (
+          <div className="mcb-island-wrap">
+            <div
+              key={notice.id}
+              className="mcb-island"
+              data-tone={notice.kind}
+              role={notice.kind === 'error' ? 'alert' : 'status'}
+            >
+              <span className="mcb-island-mark" aria-hidden="true">
+                {notice.kind === 'ok' ? (
+                  <IconCheck size={12} />
+                ) : notice.kind === 'error' ? (
+                  <span className="mcb-island-bang">!</span>
+                ) : (
+                  <span className="mcb-island-dot" />
+                )}
+              </span>
+              <span className="mcb-island-text">{notice.text}</span>
+              <button
+                type="button"
+                className="mcb-island-close"
+                aria-label="关闭提示"
+                title="关闭提示"
+                onClick={() => setNotice(null)}
+              >
+                <IconClose size={12} />
+              </button>
+            </div>
+          </div>
         ) : null}
       </div>
 
