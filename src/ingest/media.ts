@@ -183,6 +183,20 @@ export interface FfmpegProbe {
   available: boolean
   version?: string
   message?: string
+  /** Why an unavailable probe failed: no binary on PATH vs. found but not runnable. */
+  reason?: 'missing' | 'broken'
+  /** One-line diagnostic from a found-but-broken ffmpeg (for example a dyld error). */
+  technical?: string
+}
+
+function firstDiagnosticLine(stdout: string, stderr: string): string | undefined {
+  const line = `${stderr}\n${stdout}`
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part.length > 0)
+  if (line === undefined) return undefined
+  const clipped = line.length > 300 ? `${line.slice(0, 300)}…` : line
+  return safeTechnical(clipped)
 }
 
 /** Probe `ffmpeg -version`; never throws and never installs anything. */
@@ -199,9 +213,16 @@ export async function checkFfmpeg(
         return {
           available: false,
           message: '未检测到 ffmpeg，请先安装 ffmpeg 并确保它位于 PATH 中。',
+          reason: 'missing',
         }
       }
-      return { available: false, message: 'ffmpeg 无法启动，请检查安装是否完整。' }
+      const technical = safeTechnical(result.error)
+      return {
+        available: false,
+        message: '检测到 ffmpeg，但它无法启动（安装可能不完整）。',
+        reason: 'broken',
+        ...(technical !== undefined ? { technical } : {}),
+      }
     }
     if (result.timedOut) {
       return { available: false, message: '检测 ffmpeg 超时，请稍后重试。' }
@@ -210,7 +231,13 @@ export async function checkFfmpeg(
       return { available: false, message: 'ffmpeg 检测已取消。' }
     }
     if (result.code !== 0) {
-      return { available: false, message: 'ffmpeg 无法正常运行，请检查安装是否完整。' }
+      const technical = firstDiagnosticLine(result.stdout, result.stderr)
+      return {
+        available: false,
+        message: '检测到 ffmpeg，但它无法正常运行（安装可能不完整或依赖缺失）。',
+        reason: 'broken',
+        ...(technical !== undefined ? { technical } : {}),
+      }
     }
     const firstLine = `${result.stdout}\n${result.stderr}`
       .split(/\r?\n/)

@@ -1069,6 +1069,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
 
   const renderEnvironment = (): React.ReactElement => {
     const items = health?.items ?? []
+    const ffmpegStatus = health?.ffmpeg?.status
     return (
       <React.Fragment>
         <section className="mcb-card-block" aria-label="运行环境自检">
@@ -1122,8 +1123,14 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           <ul className="mcb-cap-list">
             <li className="mcb-cap">
               <span className="mcb-cap-label">ffmpeg</span>
-              <span className="mcb-chip" data-tone={health?.ffmpeg?.status === 'ok' ? 'ok' : health?.ffmpeg?.status === 'missing' ? 'warn' : 'muted'}>
-                {health?.ffmpeg?.status === 'ok' ? `可用${health.ffmpeg.version ? `（${health.ffmpeg.version}）` : ''}` : health?.ffmpeg?.status === 'missing' ? '缺失' : '未检查'}
+              <span className="mcb-chip" data-tone={ffmpegStatus === 'ok' ? 'ok' : ffmpegStatus === 'missing' || ffmpegStatus === 'broken' ? 'warn' : 'muted'}>
+                {ffmpegStatus === 'ok'
+                  ? `可用${health?.ffmpeg?.version ? `（${health.ffmpeg.version}）` : ''}`
+                  : ffmpegStatus === 'broken'
+                    ? '无法运行'
+                    : ffmpegStatus === 'missing'
+                      ? '缺失'
+                      : '未检查'}
               </span>
               <span className="mcb-hint-text">用于从临时媒体中抽取音频以进行语音转写。</span>
             </li>

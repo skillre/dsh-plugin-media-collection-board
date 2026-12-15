@@ -409,7 +409,7 @@ export interface HealthCheckItem {
 export interface HealthSnapshot {
   checkedAt: string
   items: HealthCheckItem[]
-  ffmpeg: { status: 'ok' | 'missing' | 'unchecked'; version?: string }
+  ffmpeg: { status: 'ok' | 'missing' | 'broken' | 'unchecked'; version?: string }
   tempDir: { status: 'ok' | 'error'; path: string }
   builtinDouyin: { status: 'ok' | 'degraded' | 'unchecked'; message: string; lastCheckedAt?: string }
   transcription: ProviderStatus[]

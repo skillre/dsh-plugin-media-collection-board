@@ -101,7 +101,7 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
     setNotice('')
     try {
       await api.retryTaskStep({ taskId: task.id, step: step.key })
-      setNotice('已重新排队失败步骤，只补这一步，不会新建收藏。')
+      setNotice('已重新排队未完成的步骤，不会新建收藏。')
       await props.onChanged()
     } catch (err) {
       setActionError(errorMessage(err))

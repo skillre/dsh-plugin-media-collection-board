@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+### Fixed
+
+- FFmpeg 自检区分「未安装」与「已安装但无法运行」：`checkFfmpeg` 返回 `reason` 与首行诊断（例如缺失的 dylib），运行环境里直接显示真实原因，并对损坏的安装给出 `brew reinstall ffmpeg`（Linux：`sudo apt install --reinstall ffmpeg`）而不是重复安装命令。
+- 修复任务步骤重试后后续步骤仍停在「已跳过」的问题：重试一个失败步骤时会重新排队它后面未完成的步骤；修好 FFmpeg 后，在任务里点「准备临时媒体」的「重试」即可继续跑到文字稿完成。
+
 ## 0.1.2
 
 ### Fixed

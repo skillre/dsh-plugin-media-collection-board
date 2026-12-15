@@ -425,6 +425,54 @@ describe('transcription fallback and recovery', () => {
     expect(existsSync(join(e.store.tmpDir, task.id))).toBe(false)
   })
 
+  it('requeues later skipped steps after a retry so repairing ffmpeg can finish the transcript', async () => {
+    const { makeFakeMedia } = await import('./helpers.js')
+    const media = makeFakeMedia()
+    media.checkFfmpeg = async () => ({
+      available: false,
+      message: '检测到 ffmpeg，但它无法正常运行',
+      reason: 'broken',
+      technical: 'Library not loaded: /opt/homebrew/opt/x265/lib/libx265.216.dylib',
+    })
+    const e = await env({ runtime: { media } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const before = e.service.data.tasks.find((t) => t.entryId === entryId)!
+    expect(before.steps.find((s) => s.key === 'media')?.state).toBe('failed')
+    expect(before.steps.find((s) => s.key === 'transcribe')?.state).toBe('skipped')
+    expect(e.service.data.entries[0]!.status.transcript).toBe('failed')
+
+    media.checkFfmpeg = async () => ({ available: true, version: 'ffmpeg version fixed' })
+    await e.service.retryTaskStep({ taskId: before.id, step: 'media' })
+    await waitFor(e)
+    const after = e.service.data.tasks.find((t) => t.id === before.id)!
+    expect(after.steps.find((s) => s.key === 'media')?.state).toBe('done')
+    expect(after.steps.find((s) => s.key === 'transcribe')?.state).toBe('done')
+    expect(after.state).toBe('succeeded')
+    expect(e.service.data.entries[0]!.status.transcript).toBe('ready')
+    expect(e.service.data.entries[0]!.transcript?.text).toContain('第一段文字')
+  })
+
+  it('shows the real ffmpeg diagnostic and a repair command when ffmpeg is installed but broken', async () => {
+    const { makeFakeMedia } = await import('./helpers.js')
+    const media = makeFakeMedia()
+    media.checkFfmpeg = async () => ({
+      available: false,
+      message: '检测到 ffmpeg，但它无法正常运行（安装可能不完整或依赖缺失）。',
+      reason: 'broken',
+      technical: 'dyld: Library not loaded: /opt/homebrew/opt/x265/lib/libx265.216.dylib',
+    })
+    const e = await env({ runtime: { media } })
+    const health = await e.service.health(true)
+    const item = health.items.find((i) => i.id === 'ffmpeg')!
+    expect(item.status).toBe('needs-action')
+    expect(item.message).toContain('libx265.216.dylib')
+    expect(item.command).toBe(
+      process.platform === 'darwin' ? 'brew reinstall ffmpeg' : 'sudo apt install --reinstall ffmpeg',
+    )
+    expect(health.ffmpeg.status).toBe('broken')
+  })
+
   it('marks the transcript unavailable when no provider is configured and still succeeds the task', async () => {
     const e = await env()
     await e.service.updateSettings({ patch: { transcription: { providers: [] } } })

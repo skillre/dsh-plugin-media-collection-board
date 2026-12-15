@@ -1410,6 +1410,8 @@ export class CollectionService {
       if (step.state === 'done' || step.state === 'running' || step.state === 'queued') {
         throw new ServiceError('conflict', '这个步骤不需要重试。')
       }
+      const stepOrder: TaskStepKey[] = ['fetch-info', 'media', 'transcribe', 'comments', 'suggest']
+      const requestedIndex = stepOrder.indexOf(req.step)
       for (const other of task.steps) {
         if (other.key === req.step) {
           other.state = 'queued'
@@ -1421,8 +1423,20 @@ export class CollectionService {
           other.state = 'queued'
           delete other.detail
           delete other.finishedAt
+        } else if (
+          stepOrder.indexOf(other.key) > requestedIndex &&
+          (other.state === 'skipped' || other.state === 'failed' || other.state === 'unavailable')
+        ) {
+          // The earlier failure stopped these later steps before they could
+          // run. Requeue them so fixing the failed step can finish the
+          // pipeline (e.g. repair FFmpeg → retry media → transcript runs).
+          other.state = 'queued'
+          delete other.error
+          delete other.detail
+          delete other.startedAt
+          delete other.finishedAt
         } else if (other.state === 'failed' || other.state === 'queued') {
-          // Keep other failures visible; only the chosen step is requeued.
+          // Keep earlier/unrelated failures visible.
         }
       }
       task.state = 'queued'
@@ -1735,6 +1749,17 @@ export class CollectionService {
     const ffmpeg: FfmpegProbe = await this.media
       .checkFfmpeg()
       .catch((): FfmpegProbe => ({ available: false, message: '无法检测 ffmpeg。' }))
+    const ffmpegBroken = !ffmpeg.available && ffmpeg.reason === 'broken'
+    const ffmpegDiagnostic =
+      !ffmpeg.available && ffmpeg.technical !== undefined ? ` 诊断：${ffmpeg.technical}` : ''
+    const ffmpegCommand =
+      process.platform === 'darwin'
+        ? ffmpegBroken
+          ? 'brew reinstall ffmpeg'
+          : 'brew install ffmpeg'
+        : ffmpegBroken
+          ? 'sudo apt install --reinstall ffmpeg'
+          : 'sudo apt install ffmpeg'
     const tempDir = await this.media.ensureWritableDirectory(this.store.tmpDir).catch(() => ({ ok: false, error: '临时目录不可写。' }))
     const transcription = await this.providerStatuses(force)
     const defaultModel = this.runtime.getDefaultModel?.()
@@ -1749,12 +1774,12 @@ export class CollectionService {
       status: ffmpeg.available ? 'ok' : 'needs-action',
       message: ffmpeg.available
         ? `已检测到 FFmpeg${ffmpeg.version !== undefined ? `：${ffmpeg.version.split('\n')[0]}` : ''}。`
-        : `${ffmpeg.message ?? '本机暂未检测到 FFmpeg。'} 没有它就无法抽取音频和转写。`,
+        : `${ffmpeg.message ?? '本机暂未检测到 FFmpeg。'}${ffmpegDiagnostic} 没有它就无法抽取音频和转写。`,
       ...(ffmpeg.available
         ? {}
         : {
             action: 'settings-environment' as const,
-            command: process.platform === 'darwin' ? 'brew install ffmpeg' : 'sudo apt install ffmpeg',
+            command: ffmpegCommand,
           }),
     })
     items.push({
@@ -1796,7 +1821,7 @@ export class CollectionService {
       checkedAt: now,
       items,
       ffmpeg: {
-        status: ffmpeg.available ? 'ok' : 'missing',
+        status: ffmpeg.available ? 'ok' : ffmpegBroken ? 'broken' : 'missing',
         ...(ffmpeg.version !== undefined ? { version: ffmpeg.version } : {}),
       },
       tempDir: { status: tempDir.ok ? 'ok' : 'error', path: this.store.tmpDir },

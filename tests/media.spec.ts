@@ -127,14 +127,17 @@ describe('checkFfmpeg', () => {
     const result = await checkFfmpeg({ spawnImpl: fake.spawnImpl })
     expect(result.available).toBe(false)
     expect(result.message).toContain('未检测到 ffmpeg')
+    expect(result.reason).toBe('missing')
     expect(result.version).toBeUndefined()
   })
 
-  it('reports a non-zero exit as unavailable', async () => {
+  it('reports a non-zero exit as a found-but-broken ffmpeg with one diagnostic line', async () => {
     const fake = fakeSpawn({ code: 1, stderr: 'broken install' })
     const result = await checkFfmpeg({ spawnImpl: fake.spawnImpl })
     expect(result.available).toBe(false)
     expect(result.message).toContain('无法正常运行')
+    expect(result.reason).toBe('broken')
+    expect(result.technical).toBe('broken install')
   })
 
   it('times out and kills a hanging process', async () => {
