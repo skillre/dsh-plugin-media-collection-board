@@ -78,9 +78,13 @@ export function TagCenterOverview(props: TagCenterHeaderProps): React.ReactEleme
   return (
     <div className="mcb-tagcenter">
       <div className="mcb-tagcenter-head">
-        <div className="mcb-crumb">
-          <span className="mcb-crumb-name">标签中心</span>
-          <span className="mcb-crumb-count">统计范围：{props.rangeLabel}</span>
+        <div className="mcb-tagcenter-heading">
+          <div className="mcb-crumb">
+            <span className="mcb-crumb-eyebrow">TAGS  /  TAG CENTER</span>
+            <h2 className="mcb-crumb-name">标签中心</h2>
+            <span className="mcb-crumb-count">统计范围：{props.rangeLabel}</span>
+          </div>
+          <p className="mcb-hint-text mcb-tagcenter-sub">按标签查看和筛选收藏，一个条目可命中多个标签。</p>
         </div>
         <div className="mcb-tagcenter-actions">
           <label className="mcb-sortlabel">
@@ -104,7 +108,6 @@ export function TagCenterOverview(props: TagCenterHeaderProps): React.ReactEleme
           </button>
         </div>
       </div>
-      <p className="mcb-hint-text">按标签查看和筛选收藏，一个条目可命中多个标签。</p>
 
       <div className="mcb-tagcenter-grid">
         <section className="mcb-tagstats" aria-label="标签分布">

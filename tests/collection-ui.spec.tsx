@@ -696,6 +696,7 @@ describe('BoardPage smoke', () => {
     const summary = entry({
       id: 'e1',
       title: '一条测试收藏',
+      durationSeconds: 465,
       categoryId: 't1',
       creatorId: 'c1',
       suggestion: suggestion({ status: 'ready' }),
@@ -729,6 +730,9 @@ describe('BoardPage smoke', () => {
     render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
     await screen.findByText('收藏看板')
     await screen.findByText('一条测试收藏')
+    expect(document.querySelector('.mcb-brand .mcb-brandmark')).not.toBeNull()
+    expect(document.querySelector('.mcb-search-kbd')?.textContent).toBe('⌘ K')
+    expect(document.querySelector('.mcb-card .mcb-cover-duration')?.textContent).toBe('07:45')
     expect(screen.getByText('分类建议：商业观察')).toBeTruthy()
     expect(screen.getByText('文字稿就绪')).toBeTruthy()
 
@@ -1018,6 +1022,10 @@ describe('Settings / tasks / add-content smoke', () => {
     await screen.findByText('收藏看板')
     fireEvent.click(screen.getByRole('button', { name: '添加内容' }))
     const textarea = (await screen.findByLabelText('粘贴分享文案或链接')) as HTMLTextAreaElement
+    expect(document.querySelector('.mcb-modal-eyebrow')?.textContent).toContain('ADD TO LIBRARY')
+    expect(document.querySelector('.mcb-add-steps')?.textContent).toContain('01 粘贴')
+    // the optional note field appears only once there is a preview to confirm
+    expect(document.querySelector('.mcb-add-note')).toBeNull()
     fireEvent.change(textarea, { target: { value: '复制打开抖音 https://v.douyin.com/abc/ 看看' } })
     fireEvent.click(screen.getByRole('button', { name: /识别链接/ }))
     await screen.findByText('测试视频标题')
@@ -1241,6 +1249,21 @@ describe('dynamic island toast contract', () => {
     expect(island).toContain('border-radius: 999px')
     expect(MCB_CSS).toContain('@keyframes mcb-island-in')
     expect(MCB_CSS).toContain('animation: mcb-island-in')
+  })
+})
+
+describe('editorial UI redesign contract', () => {
+  it('layers the paper surfaces from DSH category tokens and keeps reading/mobile states explicit', () => {
+    expect(MCB_CSS).toContain('--mcb-panel: color-mix(in srgb, var(--dsw-alias-bg-base) 96%, var(--dsw-alias-label-primary));')
+    expect(MCB_CSS).toContain('--mcb-accent: var(--dsw-alias-brand-primary);')
+    expect(MCB_CSS).toContain('--mcb-font-display:')
+    expect(MCB_CSS).toContain('.mcb-brandmark')
+    expect(MCB_CSS).toContain('.mcb-detail-title')
+    expect(MCB_CSS).toContain('@media (max-width: 1779px)')
+    expect(MCB_CSS).toContain('@media (max-width: 920px)')
+    expect(MCB_CSS).toContain('@media (max-width: 640px)')
+    // palette values stay theme-driven; raw colours are limited to scrims/shadows
+    expect(MCB_CSS).not.toMatch(/#[0-9a-f]{3,8}\b/i)
   })
 })
 

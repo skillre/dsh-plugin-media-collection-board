@@ -124,11 +124,28 @@ export function AddDialog(props: AddDialogProps): React.ReactElement {
   const label = selectedCount === 1 ? '收藏这条' : `收藏所选（${selectedCount} 条）`
 
   return (
-    <Modal title="添加内容" onClose={props.onClose} dismissable={!confirming} size="lg">
-      <p className="mcb-modal-desc">
+    <Modal
+      title="添加内容"
+      eyebrow="ADD TO LIBRARY  /  01"
+      headerExtra={
+        <div className="mcb-add-steps" aria-hidden="true">
+          <span data-state={preview === null ? 'current' : 'done'}>01 粘贴</span>
+          <span data-state={preview === null ? 'upcoming' : 'current'}>02 预览</span>
+          <span data-state="upcoming">03 收藏</span>
+        </div>
+      }
+      onClose={props.onClose}
+      dismissable={!confirming}
+      size="lg"
+    >
+      <p className="mcb-modal-desc mcb-add-desc">
         粘贴抖音视频链接、分享文案或博主主页链接，先识别、预览，再确认收藏。也可以直接粘贴一段带链接的分享文字，不需要手动清理。
       </p>
       <div className="mcb-field">
+        <div className="mcb-add-labelrow">
+          <span className="mcb-field-label">分享文案或链接</span>
+          <span className="mcb-hint-text">不需要手动清理文案，系统会自动提取链接</span>
+        </div>
         <textarea
           ref={textareaRef}
           className="mcb-textarea mcb-add-text"
@@ -145,16 +162,18 @@ export function AddDialog(props: AddDialogProps): React.ReactElement {
             }
           }}
         />
-        <div className="mcb-field-row" style={{ justifyContent: 'space-between' }}>
-          <span className="mcb-hint-text">支持抖音视频链接与博主主页链接。⌘/Ctrl + Enter 可快速识别。</span>
-          <button
-            type="button"
-            className="mcb-btn mcb-btn-sm"
-            onClick={() => void runPreview()}
-            disabled={previewing || confirming || text.trim() === ''}
-          >
-            {previewing ? '识别中…' : <React.Fragment><IconRefresh size={13} /> 识别链接</React.Fragment>}
-          </button>
+        <div className="mcb-add-editorfoot">
+          <span className="mcb-hint-text">⌘/Ctrl + Enter 快速识别 · 只先识别，不会直接写入资料库</span>
+          {preview !== null ? (
+            <button
+              type="button"
+              className="mcb-textbtn"
+              onClick={() => void runPreview()}
+              disabled={previewing || confirming || text.trim() === ''}
+            >
+              <IconRefresh size={12} /> {previewing ? '识别中…' : '重新识别'}
+            </button>
+          ) : null}
         </div>
         {previewError ? (
           <p className="mcb-error-text" role="alert">
@@ -274,16 +293,18 @@ export function AddDialog(props: AddDialogProps): React.ReactElement {
         </div>
       ) : null}
 
-      <label className="mcb-add-note">
-        <span className="mcb-field-label">为什么收藏（可选）</span>
-        <input
-          className="mcb-input"
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="一句话记下当时的理由，会存进这条收藏的「我的笔记」"
-          disabled={confirming}
-        />
-      </label>
+      {preview !== null ? (
+        <label className="mcb-add-note">
+          <span className="mcb-field-label">为什么收藏（可选）</span>
+          <input
+            className="mcb-input"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="一句话记下当时的理由，会存进这条收藏的「我的笔记」"
+            disabled={confirming}
+          />
+        </label>
+      ) : null}
 
       {confirmError ? (
         <p className="mcb-error-text" role="alert">
@@ -292,17 +313,33 @@ export function AddDialog(props: AddDialogProps): React.ReactElement {
       ) : null}
 
       <div className="mcb-modal-foot">
-        <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={confirming}>
-          取消
-        </button>
-        <button
-          type="button"
-          className="mcb-btn mcb-btn-primary"
-          onClick={() => void confirm()}
-          disabled={selectedCount === 0 || confirming}
-        >
-          {confirming ? '正在收藏…' : label}
-        </button>
+        <span className="mcb-modal-foothint">
+          <IconRefresh size={12} /> 支持抖音视频链接、分享文案与博主主页链接
+        </span>
+        <span className="mcb-modal-footactions">
+          <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={confirming}>
+            取消
+          </button>
+          {preview === null ? (
+            <button
+              type="button"
+              className="mcb-btn mcb-btn-primary mcb-identify"
+              onClick={() => void runPreview()}
+              disabled={previewing || confirming || text.trim() === ''}
+            >
+              {previewing ? '识别中…' : <React.Fragment><IconRefresh size={14} /> 识别链接</React.Fragment>}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mcb-btn mcb-btn-primary mcb-confirm-import"
+              onClick={() => void confirm()}
+              disabled={selectedCount === 0 || confirming}
+            >
+              {confirming ? '正在收藏…' : label}
+            </button>
+          )}
+        </span>
       </div>
     </Modal>
   )

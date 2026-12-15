@@ -20,7 +20,7 @@ import type {
   SuggestionModelSetting,
   TranscriptionProviderConfig,
 } from '../types.js'
-import { IconArrowLeft, IconCopy, IconRefresh } from './icons.js'
+import { IconArrowLeft, IconCardBookmark, IconCopy, IconRefresh } from './icons.js'
 import {
   copyText,
   errorMessage,
@@ -39,11 +39,31 @@ export interface SettingsPageProps {
   onAddContent?: () => void
 }
 
-const GROUPS: { id: SettingsGroupId; label: string }[] = [
-  { id: 'collection', label: '采集与转写' },
-  { id: 'models', label: '模型与智能' },
-  { id: 'data', label: '数据与临时媒体' },
-  { id: 'environment', label: '运行环境' },
+const GROUPS: { id: SettingsGroupId; label: string; eyebrow: string; desc: string }[] = [
+  {
+    id: 'collection',
+    label: '采集与转写',
+    eyebrow: 'COLLECTION & TRANSCRIPTION',
+    desc: '配置抖音采集与语音转写的主备服务：先看哪项可用，再处理在哪里配置、出了事怎么换路。',
+  },
+  {
+    id: 'models',
+    label: '模型与智能',
+    eyebrow: 'MODELS & INTELLIGENCE',
+    desc: '让分类建议、AI 内容标签与标题提炼跟随 DSH 默认模型，或为智能整理单独指定模型。',
+  },
+  {
+    id: 'data',
+    label: '数据与临时媒体',
+    eyebrow: 'DATA & TEMPORARY MEDIA',
+    desc: '资料库与临时媒体都留在本机 DSH 数据目录。这里可以查路径、清理临时文件，并了解删除与清理的边界。',
+  },
+  {
+    id: 'environment',
+    label: '运行环境',
+    eyebrow: 'RUNTIME & DIAGNOSTICS',
+    desc: '检查采集、转写、模型与本地数据环境的实际状态，按可执行的下一步补齐依赖或重新检测。',
+  },
 ]
 
 export function providerStatusLabel(status: string | undefined): string {
@@ -1210,14 +1230,26 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     )
   }
 
+  const activeGroupIndex = Math.max(0, GROUPS.findIndex((entry) => entry.id === group))
+  const activeGroup = GROUPS[activeGroupIndex]
+
   return (
     <div className="mcb-settings">
       <div className="mcb-settings-head">
-        <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onBack}>
-          <IconArrowLeft size={14} /> 返回看板
-        </button>
-        <h1 className="mcb-settings-title">设置</h1>
-        <span className="mcb-hint-text" style={{ marginLeft: 'auto' }}>
+        <div className="mcb-settings-headmain">
+          <button type="button" className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-settings-back" onClick={props.onBack}>
+            <IconArrowLeft size={15} /> 返回看板
+          </button>
+          <span className="mcb-settings-divider" aria-hidden="true" />
+          <span className="mcb-settings-mark" aria-hidden="true">
+            <IconCardBookmark size={18} />
+          </span>
+          <div className="mcb-settings-heading">
+            <h1 className="mcb-settings-title">设置</h1>
+            <span className="mcb-settings-eyebrow">SETTINGS  /  MEDIA COLLECTION BOARD</span>
+          </div>
+        </div>
+        <span className="mcb-hint-text mcb-settings-headhint">
           能力、模型与数据都保存在本机 DSH 配置中
         </span>
       </div>
@@ -1237,6 +1269,13 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         </nav>
         <div className="mcb-settings-main">
           <div className="mcb-settings-inner">
+            <div className="mcb-settings-hero">
+              <span className="mcb-settings-hero-eyebrow">
+                SETTINGS  /  {String(activeGroupIndex + 1).padStart(2, '0')}  {activeGroup.eyebrow}
+              </span>
+              <h2 className="mcb-settings-hero-title">{activeGroup.label}</h2>
+              <p className="mcb-settings-hero-desc">{activeGroup.desc}</p>
+            </div>
             <div className="mcb-healthsum" aria-label="健康摘要" data-testid="health-summary">
               {summaryLines.map((line) => (
                 <div className="mcb-healthline" key={line.key}>

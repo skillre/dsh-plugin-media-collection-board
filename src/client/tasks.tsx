@@ -8,6 +8,7 @@ import React from 'react'
 import type { CollectionApi } from './api.js'
 import type { Failure, LibrarySnapshot, TaskRecord, TaskStep } from '../types.js'
 import { IconClose, IconTasks } from './icons.js'
+import { Cover } from './ui.js'
 import {
   entryTitle,
   errorMessage,
@@ -94,6 +95,14 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
     const bt = Date.parse(b.updatedAt || b.createdAt || '')
     return (Number.isFinite(bt) ? bt : 0) - (Number.isFinite(at) ? at : 0)
   })
+  const runningTasks = tasks.filter((task) => task.state === 'running' || task.state === 'queued').length
+  const attentionTasks = tasks.filter((task) => task.state === 'failed' || task.state === 'partial').length
+  const tasksSummary =
+    tasks.length === 0
+      ? '还没有任务'
+      : runningTasks + attentionTasks === 0
+        ? '所有任务均已完成'
+        : `${runningTasks} 个进行中  ·  ${attentionTasks} 个需处理`
 
   const retryStep = async (task: TaskRecord, step: TaskStep): Promise<void> => {
     const key = task.id + ':' + step.key
@@ -167,9 +176,12 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
       <button type="button" className="mcb-scrim" aria-label="关闭任务面板" onClick={props.onClose} />
       <aside className="mcb-drawer" role="dialog" aria-modal="true" aria-label="任务">
         <div className="mcb-drawer-head">
-          <h2 className="mcb-drawer-title">
-            <IconTasks size={16} /> 任务
-          </h2>
+          <div className="mcb-drawer-headmain">
+            <h2 className="mcb-drawer-title">
+              <IconTasks size={18} /> 任务
+            </h2>
+            <p className="mcb-drawer-sub">{tasksSummary}</p>
+          </div>
           <button type="button" className="mcb-iconbtn" aria-label="关闭任务面板" title="关闭 (Esc)" onClick={props.onClose}>
             <IconClose />
           </button>
@@ -196,6 +208,7 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
           ) : (
             tasks.map((task) => {
               const entryExists = (snapshot.entries ?? []).some((entry) => entry.id === task.entryId)
+              const taskEntry = (snapshot.entries ?? []).find((entry) => entry.id === task.entryId)
               const active = isActiveTask(task)
               const attempt = lastAttemptAt(task)
               const stepFailures = (task.steps ?? []).filter((step) => step.state === 'failed')
@@ -203,29 +216,34 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
               return (
                 <div className="mcb-task" key={task.id} data-testid="task-card">
                   <div className="mcb-task-head">
-                    <h3 className="mcb-task-title">
-                      {entryExists ? (
-                        <button
-                          type="button"
-                          className="mcb-linkbtn"
-                          onClick={() => {
-                            props.onOpenEntry(task.entryId)
-                            props.onClose()
-                          }}
-                        >
-                          {titleOf(task.entryId)}
-                        </button>
-                      ) : (
-                        titleOf(task.entryId)
-                      )}
-                    </h3>
-                    <span className="mcb-chip" data-tone={taskTone(task)}>
-                      {task.kind === 'refresh' ? '刷新' : '导入'} · {taskStateLabel(task.state)}
-                    </span>
-                  </div>
-                  <div className="mcb-task-meta">
-                    <span>最近尝试：{formatDateTimeShort(attempt) || '尚无记录'}</span>
-                    {typeof task.requestKey === 'string' && task.requestKey !== '' ? null : null}
+                    {taskEntry ? <Cover url={taskEntry.coverUrl} size={20} /> : null}
+                    <div className="mcb-task-headmain">
+                      <div className="mcb-task-titleline">
+                        <h3 className="mcb-task-title">
+                          {entryExists ? (
+                            <button
+                              type="button"
+                              className="mcb-linkbtn"
+                              onClick={() => {
+                                props.onOpenEntry(task.entryId)
+                                props.onClose()
+                              }}
+                            >
+                              {titleOf(task.entryId)}
+                            </button>
+                          ) : (
+                            titleOf(task.entryId)
+                          )}
+                        </h3>
+                        <span className="mcb-chip" data-tone={taskTone(task)}>
+                          {task.kind === 'refresh' ? '刷新' : '导入'} · {taskStateLabel(task.state)}
+                        </span>
+                      </div>
+                      <div className="mcb-task-meta">
+                        <span>最近尝试：{formatDateTimeShort(attempt) || '尚无记录'}</span>
+                        {typeof task.requestKey === 'string' && task.requestKey !== '' ? null : null}
+                      </div>
+                    </div>
                   </div>
                   <ul className="mcb-steps" aria-label="任务步骤">
                     {(task.steps ?? []).map((step) => (

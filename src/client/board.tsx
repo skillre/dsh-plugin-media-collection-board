@@ -28,10 +28,13 @@ import { TagCenterOverview } from './tag-center.js'
 import { TasksDrawer } from './tasks.js'
 import { consumeBoardIntent, subscribeBoardIntent, type BoardNavIntent } from './nav.js'
 import {
+  IconCardBookmark,
+  IconChat,
   IconCheck,
   IconClose,
   IconCopy,
   IconFilter,
+  IconFolder,
   IconGrid,
   IconInbox,
   IconList,
@@ -39,6 +42,7 @@ import {
   IconNote,
   IconPlus,
   IconSearch,
+  IconSettings,
   IconSidebar,
   IconStar,
   IconTag,
@@ -55,6 +59,7 @@ import {
   errorMessage,
   filterChips,
   formatDate,
+  formatDuration,
   hasActiveWork,
   inScope,
   isAbortError,
@@ -178,6 +183,7 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
   const title = entryTitle(entry)
   const parts = statusParts(entry)
   const collected = formatDate(entry.collectedAt)
+  const duration = typeof entry.durationSeconds === 'number' ? formatDuration(entry.durationSeconds) : ''
   const categoryName = entry.categoryId ? props.categoryName : '未归类'
   const open = (): void => props.onOpen(entry.id)
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -290,29 +296,31 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
         onClick={open}
         onKeyDown={onKeyDown}
       >
-        <Cover url={entry.coverUrl} size={26} />
+        <Cover url={entry.coverUrl} size={26} duration={duration} />
+        <span className="mcb-wallstar">{starButton}</span>
         <h3 className="mcb-cardtitle">{title}</h3>
         <div className="mcb-cardmeta">
           <span>{props.creatorName}</span>
           <span className="mcb-dot">·</span>
-          {categoryButton}
+          <span>{platformLabel(entry.platform)}</span>
+          <span className="mcb-dot">·</span>
+          <span>{collected || '日期未知'}</span>
         </div>
-        {tagRow}
-        <div className="mcb-cardstatus">
-          {parts.map((part) => (
-            <span key={part.key} className="mcb-chip" data-tone={part.tone}>
-              {part.label}
-            </span>
-          ))}
+        <div className="mcb-cardbottom">
+          <div className="mcb-cardterms">
+            {categoryButton}
+            {tagRow}
+          </div>
+          <div className="mcb-cardstatus">
+            {parts.map((part) => (
+              <span key={part.key} className="mcb-chip" data-tone={part.tone}>
+                {part.label}
+              </span>
+            ))}
+          </div>
         </div>
         {suggestion}
-        <div className="mcb-wallfoot">
-          <span className="mcb-cardmeta">收藏于 {collected || '日期未知'}</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            {noteFlag}
-            {starButton}
-          </span>
-        </div>
+        {noteFlag ? <div className="mcb-wallfoot">{noteFlag}</div> : null}
       </div>
     )
   }
@@ -329,29 +337,36 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
       onClick={open}
       onKeyDown={onKeyDown}
     >
-      <Cover url={entry.coverUrl} />
+      <Cover url={entry.coverUrl} duration={duration} />
       <div className="mcb-cardmain">
-        <h3 className="mcb-cardtitle">{title}</h3>
+        <div className="mcb-cardtitle-row">
+          <h3 className="mcb-cardtitle">{title}</h3>
+          <div className="mcb-cardaside">
+            {starButton}
+            {noteFlag}
+          </div>
+        </div>
         <div className="mcb-cardmeta">
           <span>{props.creatorName}</span>
           <span className="mcb-dot">·</span>
-          {categoryButton}
+          <span>{platformLabel(entry.platform)}</span>
           <span className="mcb-dot">·</span>
-          <span>收藏于 {collected || '日期未知'}</span>
+          <span>{collected || '日期未知'}</span>
         </div>
-        {tagRow}
-        <div className="mcb-cardstatus">
-          {parts.map((part) => (
-            <span key={part.key} className="mcb-chip" data-tone={part.tone}>
-              {part.label}
-            </span>
-          ))}
+        <div className="mcb-cardbottom">
+          <div className="mcb-cardterms">
+            {categoryButton}
+            {tagRow}
+          </div>
+          <div className="mcb-cardstatus">
+            {parts.map((part) => (
+              <span key={part.key} className="mcb-chip" data-tone={part.tone}>
+                {part.label}
+              </span>
+            ))}
+          </div>
         </div>
         {suggestion}
-      </div>
-      <div className="mcb-cardaside">
-        {starButton}
-        {noteFlag}
       </div>
     </div>
   )
@@ -1372,19 +1387,27 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                     }
                   }}
                 >
-                  <h3 className="mcb-result-title">
-                    <HighlightedText text={item.title || '待识别视频'} query={query} />
-                  </h3>
-                  {path ? <div className="mcb-result-path">{path}</div> : null}
-                  {matches.slice(0, 5).map((match, index) => (
-                    <div className="mcb-match" key={index}>
-                      <span className="mcb-match-field">{matchFieldLabel(match.field)}</span>
-                      <span className="mcb-match-snippet">
-                        <HighlightedText text={match.snippet || ''} query={query} />
-                      </span>
-                    </div>
-                  ))}
-                  {matches.length > 5 ? <div className="mcb-hint-text">还有 {matches.length - 5} 处命中…</div> : null}
+                  {summary ? (
+                    <Cover
+                      url={summary.coverUrl}
+                      duration={typeof summary.durationSeconds === 'number' ? formatDuration(summary.durationSeconds) : undefined}
+                    />
+                  ) : null}
+                  <div className="mcb-result-main">
+                    <h3 className="mcb-result-title">
+                      <HighlightedText text={item.title || '待识别视频'} query={query} />
+                    </h3>
+                    {path ? <div className="mcb-result-path">{path}</div> : null}
+                    {matches.slice(0, 5).map((match, index) => (
+                      <div className="mcb-match" key={index}>
+                        <span className="mcb-match-field">{matchFieldLabel(match.field)}</span>
+                        <span className="mcb-match-snippet">
+                          <HighlightedText text={match.snippet || ''} query={query} />
+                        </span>
+                      </div>
+                    ))}
+                    {matches.length > 5 ? <div className="mcb-hint-text">还有 {matches.length - 5} 处命中…</div> : null}
+                  </div>
                 </div>
               </li>
             )
@@ -1592,28 +1615,36 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     <div className="mcb-page" data-view="board">
       {pageStyle}
       <header className="mcb-topbar">
-        <button
-          type="button"
-          className="mcb-iconbtn mcb-tree-toggle"
-          aria-label="打开目录"
-          title="打开目录"
-          onClick={() => setTreeOpen((value) => !value)}
-        >
-          <IconMenu />
-        </button>
-        <button
-          type="button"
-          className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-nav-toggle"
-          aria-expanded={!navCollapsed}
-          aria-controls="mcb-library-nav"
-          aria-label={navCollapsed ? '展开目录' : '收起目录'}
-          title={navCollapsed ? '展开目录' : '收起目录'}
-          onClick={() => setNavCollapsed((value) => !value)}
-        >
-          <IconSidebar size={14} opened={!navCollapsed} />
-          <span>{navCollapsed ? '展开目录' : '收起目录'}</span>
-        </button>
-        <h1 className="mcb-title">收藏看板</h1>
+        <div className="mcb-brand">
+          <button
+            type="button"
+            className="mcb-iconbtn mcb-tree-toggle"
+            aria-label="打开目录"
+            title="打开目录"
+            onClick={() => setTreeOpen((value) => !value)}
+          >
+            <IconMenu />
+          </button>
+          <button
+            type="button"
+            className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-nav-toggle"
+            aria-expanded={!navCollapsed}
+            aria-controls="mcb-library-nav"
+            aria-label={navCollapsed ? '展开目录' : '收起目录'}
+            title={navCollapsed ? '展开目录' : '收起目录'}
+            onClick={() => setNavCollapsed((value) => !value)}
+          >
+            <IconSidebar size={15} opened={!navCollapsed} />
+            <span>{navCollapsed ? '展开目录' : '收起目录'}</span>
+          </button>
+          <span className="mcb-brandmark" aria-hidden="true">
+            <IconCardBookmark size={18} />
+          </span>
+          <span className="mcb-brandtext">
+            <h1 className="mcb-title">收藏看板</h1>
+            <span className="mcb-brand-eyebrow">MEDIA LIBRARY</span>
+          </span>
+        </div>
         <div className="mcb-searchwrap">
           <div className="mcb-searchbox">
             <span className="mcb-search-icon">
@@ -1624,7 +1655,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               className="mcb-search"
               type="search"
               value={searchInput}
-              placeholder="搜索标题、分类、标签、文字稿、笔记、评论…（⌘K / Ctrl+K）"
+              placeholder="搜索标题、文字稿、笔记与评论…"
               aria-label="搜索收藏"
               onChange={(event) => {
                 const value = event.target.value
@@ -1656,7 +1687,9 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               >
                 <IconClose size={14} />
               </button>
-            ) : null}
+            ) : (
+              <span className="mcb-search-kbd" aria-hidden="true">⌘ K</span>
+            )}
           </div>
           <div className="mcb-search-scope">
             {query !== '' || searchInput.trim() !== '' ? (
@@ -1683,18 +1716,33 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         <div className="mcb-topactions">
           <button
             type="button"
-            className="mcb-btn"
+            className="mcb-btn mcb-topbtn"
             onClick={() => setTasksOpen(true)}
             title="查看任务与失败恢复"
             aria-label={`任务 ${taskCount}`}
           >
-            <IconTasks size={14} /> 任务 {taskCount}
+            <IconTasks size={15} />
+            <span className="mcb-topbtn-label">任务</span>
+            <span className="mcb-countpill">{taskCount}</span>
           </button>
-          <button type="button" className="mcb-btn" onClick={() => void askCollection()} disabled={askBusy} title="针对当前范围或标签打开一段 DSH 原生对话">
+          <button
+            type="button"
+            className="mcb-btn mcb-topbtn"
+            onClick={() => void askCollection()}
+            disabled={askBusy}
+            title="针对当前范围或标签打开一段 DSH 原生对话"
+          >
+            <IconChat size={15} />
             {askBusy ? '正在打开…' : '问这份收藏'}
           </button>
-          <button type="button" className="mcb-btn" onClick={() => openSettings('collection')}>
-            设置
+          <button
+            type="button"
+            className="mcb-btn mcb-btn-ghost mcb-topbtn mcb-settingbtn"
+            aria-label="设置"
+            onClick={() => openSettings('collection')}
+          >
+            <IconSettings size={16} />
+            <span>设置</span>
           </button>
           <button type="button" className="mcb-btn mcb-btn-primary" onClick={() => setAddOpen(true)}>
             <IconPlus size={14} /> 添加内容
@@ -1740,6 +1788,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
             aria-current={!tagCenterOpen && sameScope(scope, { kind: 'all' }) ? 'page' : undefined}
             onClick={() => selectScope({ kind: 'all' })}
           >
+            <IconFolder size={15} />
             <span className="mcb-tree-name">全部收藏</span>
             <span className="mcb-tree-count">{snapshot.counts?.all ?? allEntries.length}</span>
           </button>
@@ -1973,13 +2022,14 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               ) : (
                 <div className="mcb-content-head">
                   <div className="mcb-crumb">
-                    <span className="mcb-crumb-name">{pathSegments.join(' › ')}</span>
+                    <span className="mcb-crumb-eyebrow">LIBRARY  /  {pathSegments.join('  /  ')}</span>
+                    <h2 className="mcb-crumb-name">{pathSegments[pathSegments.length - 1] || '收藏资料库'}</h2>
                     <span className="mcb-crumb-count">
-                      {headerCount} 条{filterCount > 0 ? '（已筛选）' : ''}
+                      {headerCount} 条{filterCount > 0 ? '  ·  已筛选' : ''}
                     </span>
                   </div>
                   <div className="mcb-headactions">
-                    <button type="button" className="mcb-btn mcb-btn-sm" onClick={() => setDialog({ kind: 'newCategory' })}>
+                    <button type="button" className="mcb-btn mcb-btn-ghost mcb-btn-sm" onClick={() => setDialog({ kind: 'newCategory' })}>
                       <IconPlus size={13} /> 新建分类
                     </button>
                   </div>

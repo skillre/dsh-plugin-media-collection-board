@@ -28,21 +28,36 @@ export function HighlightedText({ text, query }: { text: string; query: string }
 // Cover frame
 // ---------------------------------------------------------------------------
 
-export function Cover({ url, size = 22 }: { url?: string; size?: number }): React.ReactElement {
+export function Cover({
+  url,
+  size = 22,
+  duration,
+}: {
+  url?: string
+  size?: number
+  duration?: string
+}): React.ReactElement {
   const [failed, setFailed] = React.useState(false)
   React.useEffect(() => {
     setFailed(false)
   }, [url])
+  const overlays = (
+    <React.Fragment>
+      {duration ? <span className="mcb-cover-duration">{duration}</span> : null}
+    </React.Fragment>
+  )
   if (url && !failed) {
     return (
       <div className="mcb-cover">
         <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        {overlays}
       </div>
     )
   }
   return (
     <div className="mcb-cover" aria-hidden="true">
       <IconCardBookmark size={size} />
+      {overlays}
     </div>
   )
 }
@@ -207,6 +222,8 @@ export function MenuHost(): React.ReactElement | null {
 
 export interface ModalProps {
   title: string
+  eyebrow?: string
+  headerExtra?: React.ReactNode
   onClose: () => void
   children?: React.ReactNode
   footer?: React.ReactNode
@@ -275,12 +292,18 @@ export function Modal(props: ModalProps): React.ReactElement {
         tabIndex={-1}
       >
         <div className="mcb-modal-head">
-          <h2 className="mcb-modal-title">{props.title}</h2>
-          {props.dismissable !== false ? (
-            <button type="button" className="mcb-iconbtn" aria-label="关闭" title="关闭" onClick={() => onCloseRef.current()}>
-              <IconClose />
-            </button>
-          ) : null}
+          <div className="mcb-modal-heading">
+            {props.eyebrow ? <span className="mcb-modal-eyebrow">{props.eyebrow}</span> : null}
+            <h2 className="mcb-modal-title">{props.title}</h2>
+          </div>
+          <div className="mcb-modal-headtools">
+            {props.headerExtra}
+            {props.dismissable !== false ? (
+              <button type="button" className="mcb-iconbtn" aria-label="关闭" title="关闭" onClick={() => onCloseRef.current()}>
+                <IconClose />
+              </button>
+            ) : null}
+          </div>
         </div>
         {props.children}
         {props.footer ? <div className="mcb-modal-foot">{props.footer}</div> : null}
