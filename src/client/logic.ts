@@ -28,6 +28,7 @@ import type {
   TranscriptState,
   TranscriptView,
 } from '../types.js'
+import { displayHeadline, activePresentation, type PresentationCarrier } from '../presentation.js'
 
 // ---------------------------------------------------------------------------
 // Status classification
@@ -122,6 +123,7 @@ export function hasActiveWork(snapshot: Pick<LibrarySnapshot, 'tasks' | 'entries
   return (snapshot.entries ?? []).some((e) => {
     const s = e.status
     return (
+      e.presentation?.status === 'generating' ||
       s?.transcript === 'queued' ||
       s?.transcript === 'running' ||
       s?.comments === 'queued' ||
@@ -484,6 +486,8 @@ export function fieldLabel(field: SearchField): string {
   switch (field) {
     case 'title':
       return '标题'
+    case 'summary':
+      return '摘要'
     case 'creator':
       return '博主'
     case 'theme':
@@ -588,9 +592,8 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n)
 }
 
-export function entryTitle(entry: { title?: string } | null | undefined): string {
-  const t = entry?.title?.trim()
-  return t && t !== '' ? t : '待识别视频'
+export function entryTitle(entry: PresentationCarrier | null | undefined): string {
+  return displayHeadline(entry)
 }
 
 export function formatDate(value: string | undefined | null): string {
@@ -788,6 +791,14 @@ export function buildEntryMarkdown(detail: EntryDetail, extras: MarkdownExtras =
   if (typeof entry.durationSeconds === 'number') lines.push(`- 时长：${formatDuration(entry.durationSeconds)}`)
   lines.push(`- 收藏时间：${formatDateTime(entry.collectedAt) || entry.collectedAt}`)
   lines.push('')
+
+  const presentation = activePresentation(entry)
+  if (presentation?.summary) {
+    lines.push(`> 摘要（AI 提炼，基于原始文案）：${presentation.summary}`, '')
+  }
+  if (entry.title !== undefined && entry.title.trim() !== '' && entry.title.trim() !== title) {
+    lines.push('## 原始文案', '', entry.title.trim(), '')
+  }
 
   lines.push('## 文字稿')
   const transcript = entry.transcript

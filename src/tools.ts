@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { normalizeThemeName, platformLabel } from './link.js'
 import { latestSnapshot, pathForEntry } from './search.js'
+import { activePresentation, displayHeadline } from './presentation.js'
 import type { CollectionService } from './service.js'
 import type {
   CollectionScope,
@@ -118,9 +119,14 @@ function entryMeta(service: CollectionService, entry: Entry): Record<string, unk
   const data = service.data
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
   const theme = entry.themeId === null ? undefined : data.themes.find((t) => t.id === entry.themeId)
+  const presentation = activePresentation(entry)
   return {
     entryId: entry.id,
+    /** The full platform caption, never shortened. */
     title: entry.title ?? '待识别视频',
+    /** The short display title used by the board. */
+    headline: displayHeadline(entry),
+    ...(presentation?.summary !== undefined ? { summary: presentation.summary } : {}),
     url: entry.url,
     platform: entry.platform,
     platformLabel: platformLabel(entry.platform),
@@ -272,7 +278,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_search',
       description:
-        '只读。在收藏看板里按关键词搜索标题、博主、主题、文字稿、笔记与已采集的热门评论，返回条目 ID、标题、分类路径、命中字段与上下文片段及状态。默认搜索全部收藏，可用 scope 限定为分类树节点；不会返回整库全文。',
+        '只读。在收藏看板里按关键词搜索短标题、摘要、原始文案、博主、主题、文字稿、笔记与已采集的热门评论，返回条目 ID、短标题、分类路径、命中字段与上下文片段及状态。默认搜索全部收藏，可用 scope 限定为分类树节点；不会返回整库全文。',
       parameters: {
         type: 'object',
         properties: {

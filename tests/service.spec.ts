@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { defaultVideoInfo, importOne, makeTestEnv, waitFor, type TestEnv } from './helpers.js'
 import { ServiceError } from '../src/service.js'
 import { DouyinCreatorLinkError } from '../src/ingest/douyin.js'
+import { fallbackHeadline, titleFingerprint } from '../src/presentation.js'
+import type { SuggestionGenerateOptions, SuggestionLlm } from '../src/suggest.js'
 import type { CommentSnapshot } from '../src/types.js'
 
 const VIDEO_URL = 'https://www.douyin.com/video/7000000000000000001'
@@ -17,6 +19,41 @@ async function env(options?: Parameters<typeof makeTestEnv>[0]): Promise<TestEnv
   const created = await makeTestEnv(options)
   cleanups.push(created.cleanup)
   return created
+}
+
+const LONG_CAPTION =
+  '如何搭建 AI 一人公司 上一条讲了 AI 一人公司能干什么，这条讲它是怎么做出来的，分三块。一、怎么做的：就调整了两处。上下文，从给 AI 一个知识库，变成让它读我的全部信息；思路，从我用 AI 干活，变成我雇 AI 干活。 #AI一人公司 #AI员工 #Claude #工作流'
+
+interface PresentationCallLog {
+  presentation: string[]
+  suggestion: string[]
+}
+
+/** Route presentation and theme-suggestion prompts to different scripted answers. */
+function routedPresentationLlm(answers: Array<string | Error>, log?: PresentationCallLog): SuggestionLlm {
+  let index = 0
+  return {
+    async *stream(options: SuggestionGenerateOptions): AsyncIterable<unknown> {
+      const system = options.system ?? ''
+      const prompt = options.messages[0]?.content[0]?.text ?? ''
+      if (system.includes('短标题和摘要')) {
+        log?.presentation.push(prompt)
+        const answer = answers[Math.min(index, answers.length - 1)]
+        index += 1
+        if (answer instanceof Error) throw answer
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
+      log?.suggestion.push(prompt)
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ kind: 'new', name: '内容方法' }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+}
+
+function presentationAnswer(headline: string, summary: string): string {
+  return JSON.stringify({ headline, summary })
 }
 
 describe('import → transcript → suggestion', () => {
@@ -644,5 +681,179 @@ describe('search, snapshot and conversations', () => {
     expect(view.health.ffmpeg.status).toBe('ok')
     expect(view.credentialRefs).toContain('media-collection-board:siliconflow')
     expect(view.dataDir).toBe(e.dataDir)
+  })
+})
+
+describe('caption presentation pipeline', () => {
+  it('auto-extracts a headline and summary from a long caption once info is fetched', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }),
+        llm: routedPresentationLlm(
+          [presentationAnswer('如何搭建 AI 一人公司', '作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。')],
+          log,
+        ),
+      },
+    })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.id).toBe(entryId)
+    expect(entry.title).toBe(LONG_CAPTION)
+    expect(entry.presentation?.status).toBe('ready')
+    expect(entry.presentation?.headline).toBe('如何搭建 AI 一人公司')
+    expect(entry.presentation?.summary).toContain('雇 AI 跑工作流')
+    expect(entry.presentation?.sourceFingerprint).toBe(titleFingerprint(LONG_CAPTION))
+    expect(entry.presentation?.provider).toBe('dsh')
+    expect(entry.presentation?.model).toBe('dsh-default')
+    expect(e.service.summaries()[0]?.presentation?.headline).toBe('如何搭建 AI 一人公司')
+    expect(log.presentation).toHaveLength(1)
+    expect(log.presentation[0]).toContain(LONG_CAPTION)
+    expect(log.presentation[0]).toContain('<caption>')
+    // Presentation input is caption-only, never the transcript.
+    expect(log.presentation[0]).not.toContain('第一段文字')
+  })
+
+  it('does not request extraction for a short caption and leaves no presentation record', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({ runtime: { llm: routedPresentationLlm([presentationAnswer('不会用到', '不会用到的一段摘要内容。')], log) } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries.find((item) => item.id === entryId)!
+    expect(log.presentation).toHaveLength(0)
+    expect(entry.presentation).toBeUndefined()
+    expect(entry.title).toBe(defaultVideoInfo().title)
+  })
+
+  it('honours autoPresentation=false and still allows manual extraction', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }),
+        llm: routedPresentationLlm(
+          [presentationAnswer('如何搭建 AI 一人公司', '作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。')],
+          log,
+        ),
+      },
+    })
+    await e.service.updateSettings({ patch: { autoPresentation: false } })
+    expect(e.service.data.settings.autoPresentation).toBe(false)
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(log.presentation).toHaveLength(0)
+    expect(e.service.data.entries[0]?.presentation).toBeUndefined()
+
+    const res = await e.service.regeneratePresentation({ id: entryId })
+    expect(res.entry.id).toBe(entryId)
+    await waitFor(e)
+    expect(e.service.data.entries[0]?.presentation?.status).toBe('ready')
+    expect(e.service.data.entries[0]?.presentation?.headline).toBe('如何搭建 AI 一人公司')
+    expect(log.presentation).toHaveLength(1)
+  })
+
+  it('keeps the rule fallback when extraction fails, then retries on demand', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }),
+        llm: routedPresentationLlm(
+          [
+            new Error('model unavailable (fake)'),
+            presentationAnswer('如何搭建 AI 一人公司', '作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。'),
+          ],
+          log,
+        ),
+      },
+    })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const failed = e.service.data.entries[0]!
+    expect(failed.presentation?.status).toBe('failed')
+    expect(failed.presentation?.headline).toBeUndefined()
+    expect(failed.presentation?.error?.message).toContain('暂时没能提炼')
+    expect(fallbackHeadline(failed.title)).toBe('如何搭建 AI 一人公司')
+    expect(log.presentation).toHaveLength(1)
+
+    await e.service.regeneratePresentation({ id: entryId })
+    await waitFor(e)
+    const retried = e.service.data.entries[0]!
+    expect(retried.presentation?.status).toBe('ready')
+    expect(retried.presentation?.headline).toBe('如何搭建 AI 一人公司')
+    expect(log.presentation).toHaveLength(2)
+  })
+
+  it('invalidates an old result when the caption changes and regenerates it', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }),
+        llm: routedPresentationLlm(
+          [
+            presentationAnswer('旧的短标题', '作者介绍了旧的上下文与工作流做法。'),
+            presentationAnswer('新的短标题', '作者介绍了新的上下文与工作流做法。'),
+          ],
+          log,
+        ),
+      },
+    })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(e.service.data.entries[0]?.presentation?.headline).toBe('旧的短标题')
+    expect(log.presentation).toHaveLength(1)
+
+    const newTitle =
+      '更新后的长文案：这一条重新讲了搭 AI 一人公司的思路、上下文调整和工作流维护机制，内容比上一次更长。#更新'
+    await e.service.applyVideoInfo(entryId, defaultVideoInfo({ title: newTitle }))
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.title).toBe(newTitle)
+    expect(entry.presentation?.status).toBe('ready')
+    expect(entry.presentation?.headline).toBe('新的短标题')
+    expect(entry.presentation?.sourceFingerprint).toBe(titleFingerprint(newTitle))
+    expect(log.presentation).toHaveLength(2)
+  })
+
+  it('records a clear failure when manual extraction runs without a usable model', async () => {
+    const e = await env({ runtime: { resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }) } })
+    e.runtime.llm = undefined
+    e.runtime.getDefaultModel = () => undefined
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(e.service.data.entries[0]?.presentation).toBeUndefined()
+
+    const res = await e.service.regeneratePresentation({ id: entryId })
+    expect(res.entry.presentation?.status).toBe('failed')
+    expect(res.entry.presentation?.error?.message).toContain('暂无可用模型')
+    expect(res.entry.presentation?.error?.nextAction).toBe('open-dsh-models')
+  })
+
+  it('searches the derived headline and summary while returning the short title', async () => {
+    const log: PresentationCallLog = { presentation: [], suggestion: [] }
+    const e = await env({
+      runtime: {
+        resolveVideo: async () => defaultVideoInfo({ title: LONG_CAPTION }),
+        llm: routedPresentationLlm(
+          [presentationAnswer('独立创作者增长三法', '作者拆解了只出现在摘要里的独特词。')],
+          log,
+        ),
+      },
+    })
+    await importOne(e)
+    await waitFor(e)
+
+    const headlineHit = e.service.search({ query: '独立创作者增长三法', scope: { kind: 'all' } })
+    expect(headlineHit.total).toBe(1)
+    expect(headlineHit.items[0]?.title).toBe('独立创作者增长三法')
+    expect(headlineHit.items[0]?.matches.some((match) => match.field === 'title')).toBe(true)
+
+    const summaryHit = e.service.search({ query: '独特词', scope: { kind: 'all' } })
+    expect(summaryHit.total).toBe(1)
+    expect(summaryHit.items[0]?.title).toBe('独立创作者增长三法')
+    expect(summaryHit.items[0]?.matches.some((match) => match.field === 'summary')).toBe(true)
+
+    // The untouched original caption is still searchable too.
+    const rawHit = e.service.search({ query: '上一条讲了', scope: { kind: 'all' } })
+    expect(rawHit.total).toBe(1)
   })
 })

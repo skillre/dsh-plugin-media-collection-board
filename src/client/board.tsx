@@ -1185,6 +1185,8 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     switch (field) {
       case 'title':
         return '标题'
+      case 'summary':
+        return '摘要'
       case 'creator':
         return '博主'
       case 'theme':

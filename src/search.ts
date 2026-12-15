@@ -22,6 +22,7 @@ import type {
   StatusFilter,
   Theme,
 } from './types.js'
+import { activePresentation, displayHeadline } from './presentation.js'
 
 export function isInScope(entry: Entry, scope: CollectionScope): boolean {
   switch (scope.kind) {
@@ -151,6 +152,13 @@ function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
   const theme = entry.themeId === null ? undefined : data.themes.find((t) => t.id === entry.themeId)
   const hits: FieldHit[] = []
   if (entry.title !== undefined && entry.title !== '') hits.push({ field: 'title', text: entry.title })
+  const presentation = activePresentation(entry)
+  if (presentation !== undefined) {
+    if (presentation.headline !== undefined && presentation.headline !== entry.title) {
+      hits.push({ field: 'title', text: presentation.headline })
+    }
+    if (presentation.summary !== undefined) hits.push({ field: 'summary', text: presentation.summary })
+  }
   if (creator !== undefined) hits.push({ field: 'creator', text: creator.name })
   else if (entry.authorName !== undefined) hits.push({ field: 'creator', text: entry.authorName })
   if (theme !== undefined) hits.push({ field: 'theme', text: theme.name })
@@ -173,7 +181,8 @@ function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
 }
 
 /**
- * Search title, creator, theme, transcript, note and collected comment text.
+ * Search the original caption, derived short headline/summary, creator, theme,
+ * transcript, note and collected comment text.
  * Every whitespace-separated token must appear somewhere in the entry's
  * searchable text; each field that contains a token yields one snippet.
  */
@@ -219,7 +228,7 @@ export function searchLibrary(data: LibraryData, request: SearchRequest): Search
     if (matches.length === 0) continue
     items.push({
       entryId: entry.id,
-      title: entry.title !== undefined && entry.title !== '' ? entry.title : '待识别视频',
+      title: displayHeadline(entry),
       path: pathForEntry(data, entry),
       matches,
     })

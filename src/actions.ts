@@ -85,6 +85,10 @@ export interface RegenerateSuggestionResponse {
   entry: EntrySummary
 }
 
+export interface RegeneratePresentationResponse {
+  entry: EntrySummary
+}
+
 export interface RetryTaskStepResponse {
   task: TaskRecord
 }
@@ -140,6 +144,7 @@ export interface CollectionActionMap {
   adoptSuggestion: { payload: AdoptSuggestionRequest; result: AdoptSuggestionResponse }
   dismissSuggestion: { payload: DismissSuggestionRequest; result: DismissSuggestionResponse }
   regenerateSuggestion: { payload: RegenerateSuggestionRequest; result: RegenerateSuggestionResponse }
+  regeneratePresentation: { payload: { id: string }; result: RegeneratePresentationResponse }
   refreshEntry: { payload: RefreshEntryRequest; result: RefreshEntryResponse }
   deleteEntry: { payload: DeleteEntryRequest; result: DeleteEntryResponse }
   retryTaskStep: { payload: RetryTaskStepRequest; result: RetryTaskStepResponse }
@@ -174,6 +179,7 @@ export const COLLECTION_ACTIONS: readonly CollectionAction[] = [
   'adoptSuggestion',
   'dismissSuggestion',
   'regenerateSuggestion',
+  'regeneratePresentation',
   'refreshEntry',
   'deleteEntry',
   'retryTaskStep',

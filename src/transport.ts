@@ -81,6 +81,7 @@ const actionSchemas: Record<CollectionAction, z.ZodTypeAny> = {
   adoptSuggestion: z.object({ action: z.literal('adoptSuggestion'), id }).strict(),
   dismissSuggestion: z.object({ action: z.literal('dismissSuggestion'), id }).strict(),
   regenerateSuggestion: z.object({ action: z.literal('regenerateSuggestion'), id }).strict(),
+  regeneratePresentation: z.object({ action: z.literal('regeneratePresentation'), id }).strict(),
   refreshEntry: z
     .object({
       action: z.literal('refreshEntry'),
@@ -173,6 +174,8 @@ async function dispatch(service: CollectionService, action: CollectionAction, pa
       return service.dismissSuggestion({ id: String(payload['id']) })
     case 'regenerateSuggestion':
       return service.regenerateSuggestion({ id: String(payload['id']) })
+    case 'regeneratePresentation':
+      return service.regeneratePresentation({ id: String(payload['id']) })
     case 'refreshEntry':
       return service.refreshEntry(payload as never)
     case 'deleteEntry':

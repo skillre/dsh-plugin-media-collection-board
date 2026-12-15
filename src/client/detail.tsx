@@ -23,6 +23,7 @@ import {
   copyText,
   errorCode,
   errorMessage,
+  entryTitle,
   formatDate,
   formatDateTime,
   formatDateTimeShort,
@@ -38,6 +39,7 @@ import {
   type MatchFocus,
   type SettingsGroupId,
 } from './logic.js'
+import { activePresentation, needsPresentation, textLength } from '../presentation.js'
 import { ConfirmDialog, HighlightedText, MenuTrigger, SuggestionRow, ThemeChooserDialog, type MenuItemDef } from './ui.js'
 
 type TabId = 'transcript' | 'comments' | 'notes'
@@ -81,6 +83,9 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   const [find, setFind] = React.useState(focusHint?.field === 'transcript' ? focusHint.query : '')
   const [expandedComments, setExpandedComments] = React.useState<Record<number, boolean>>({})
   const [showHeatNote, setShowHeatNote] = React.useState(false)
+  const [rawOpen, setRawOpen] = React.useState(false)
+  const [presentationBusy, setPresentationBusy] = React.useState(false)
+  const [presentationError, setPresentationError] = React.useState('')
 
   // ---- notes autosave ----
   const [draft, setDraft] = React.useState('')
@@ -137,6 +142,9 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       setFind(focusHint && focusHint.field === 'transcript' ? focusHint.query : '')
       setExpandedComments({})
       setShowHeatNote(false)
+      setRawOpen(false)
+      setPresentationBusy(false)
+      setPresentationError('')
       setActionError('')
       setSuggestBusy(false)
       setStarBusy(false)
@@ -373,6 +381,28 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
     }
   }
 
+  const regeneratePresentation = async (): Promise<void> => {
+    if (!entry || presentationBusy) return
+    setPresentationBusy(true)
+    setPresentationError('')
+    setActionError('')
+    try {
+      const res = await api.regeneratePresentation(entry.id)
+      await onChanged()
+      reload()
+      const failed = res.entry.presentation?.status === 'failed'
+      if (failed) {
+        setPresentationError(res.entry.presentation?.error?.message ?? '暂时没能提炼标题与摘要，已先显示短标题。')
+      } else {
+        props.notify('ok', '已开始重新提炼标题与摘要')
+      }
+    } catch (err) {
+      setPresentationError(errorMessage(err))
+    } finally {
+      setPresentationBusy(false)
+    }
+  }
+
   const dismiss = async (): Promise<void> => {
     const suggestion = entry?.suggestion
     if (!entry || !suggestion || suggestBusy) return
@@ -558,6 +588,12 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
     if (entry.sourceStatus === 'unavailable') metaBits.push(<span key="src" className="mcb-chip" data-tone="warn">原视频已不可访问</span>)
     if (entry.sourceStatus === 'saved') metaBits.push(<span key="saved" className="mcb-chip">仅保存了链接</span>)
   }
+  const activePres = activePresentation(entry)
+  const rawTitle = entry?.title?.trim() ?? ''
+  const shownTitle = entry ? entryTitle(entry) : ''
+  const canPresent = entry ? needsPresentation(entry.title) : false
+  const captionDiffers = rawTitle !== '' && rawTitle !== shownTitle
+  const presentation = entry?.presentation
 
   const moreItems: MenuItemDef[] = [
     { key: 'theme', label: '更改主题', onSelect: () => setThemeOpen(true) },
@@ -1074,6 +1110,25 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           onChangeTheme={() => setThemeOpen(true)}
           onDismiss={() => void dismiss()}
         />
+        {captionDiffers ? (
+          <div className="mcb-origin">
+            <button
+              type="button"
+              className="mcb-origin-toggle"
+              aria-expanded={rawOpen}
+              onClick={() => setRawOpen((value) => !value)}
+            >
+              <span className="mcb-origin-label">原始文案</span>
+              <span className="mcb-origin-count">{textLength(rawTitle)} 字</span>
+              <span className="mcb-origin-action">{rawOpen ? '收起' : '展开全文'}</span>
+            </button>
+            {rawOpen ? (
+              <div className="mcb-origin-text" data-testid="original-caption">
+                {rawTitle}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <div className="mcb-tabs" role="tablist" aria-label="收藏内容">
           <button
             type="button"
@@ -1168,7 +1223,40 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
         </div>
         {entry ? (
           <React.Fragment>
-            <h2 className="mcb-detail-title">{entry.title && entry.title.trim() !== '' ? entry.title : '待识别视频'}</h2>
+            <h2 className="mcb-detail-title">{shownTitle}</h2>
+            {activePres?.summary ? <p className="mcb-detail-summary">{activePres.summary}</p> : null}
+            {canPresent ? (
+              <div className="mcb-presentation-row">
+                <span className="mcb-presentation-note">
+                  {activePres
+                    ? `AI 提炼 · 基于原始文案${activePres.sourceTruncated ? '（仅取前 4000 字）' : ''} · ${activePres.modelLabel}`
+                    : presentation?.status === 'generating'
+                      ? '正在提炼标题与摘要…'
+                      : presentation?.status === 'failed'
+                        ? 'AI 提炼暂不可用，已先显示短标题。'
+                        : presentation !== undefined
+                          ? '原始文案已更新，可重新提炼标题与摘要。'
+                          : '原始文案较长，可提炼短标题与摘要。'}
+                </span>
+                <button
+                  type="button"
+                  className="mcb-textbtn"
+                  disabled={presentationBusy || presentation?.status === 'generating'}
+                  onClick={() => void regeneratePresentation()}
+                >
+                  {presentation?.status === 'generating'
+                    ? '提炼中…'
+                    : presentation === undefined
+                      ? '提炼标题与摘要'
+                      : '重新提炼'}
+                </button>
+              </div>
+            ) : null}
+            {presentationError ? (
+              <p className="mcb-error-text" role="alert">
+                {presentationError}
+              </p>
+            ) : null}
             <div className="mcb-detail-meta">
               {metaBits}
               <a href={entry.url} target="_blank" rel="noreferrer noopener">
@@ -1229,7 +1317,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       {themeOpen && entry ? (
         <ThemeChooserDialog
           entryId={entry.id}
-          entryTitle={entry.title && entry.title.trim() !== '' ? entry.title : '待识别视频'}
+          entryTitle={entryTitle(entry)}
           creatorId={creatorId}
           creatorName={detail?.creator?.name ?? entry.authorName}
           currentThemeId={entry.themeId}
@@ -1258,7 +1346,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
             将从本机删除这条收藏保存的文字稿、评论快照、主题建议与「我的笔记」，并移除它与分析对话的关联。
             DSH 中已有的分析会话会保留，也不会删除原视频。删除后无法恢复。
           </p>
-          <p className="mcb-hint-text">条目：{entry.title && entry.title.trim() !== '' ? entry.title : '待识别视频'}</p>
+          <p className="mcb-hint-text">条目：{entryTitle(entry)}</p>
         </ConfirmDialog>
       ) : null}
     </aside>

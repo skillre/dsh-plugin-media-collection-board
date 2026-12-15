@@ -48,6 +48,7 @@ export interface CollectionApi {
   adoptSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'adoptSuggestion'>>
   dismissSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'dismissSuggestion'>>
   regenerateSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'regenerateSuggestion'>>
+  regeneratePresentation(id: string, signal?: AbortSignal): Promise<CollectionResult<'regeneratePresentation'>>
   refreshEntry(req: CollectionPayload<'refreshEntry'>, signal?: AbortSignal): Promise<CollectionResult<'refreshEntry'>>
   deleteEntry(id: string, signal?: AbortSignal): Promise<CollectionResult<'deleteEntry'>>
   retryTaskStep(req: CollectionPayload<'retryTaskStep'>, signal?: AbortSignal): Promise<CollectionResult<'retryTaskStep'>>
@@ -119,6 +120,7 @@ function defaultHealth(): HealthSnapshot {
 function defaultSettings(): Settings {
   return {
     autoSuggest: false,
+    autoPresentation: true,
     suggestionModel: { mode: 'follow-default' },
     transcription: { providers: [] },
     collection: {},
@@ -252,6 +254,9 @@ export function createApi(connection: ClientConnectionLike, lifetimeSignal: Abor
     },
     async regenerateSuggestion(id, signal) {
       return call('regenerateSuggestion', { id }, signal)
+    },
+    async regeneratePresentation(id, signal) {
+      return call('regeneratePresentation', { id }, signal)
     },
     async refreshEntry(req, signal) {
       return call('refreshEntry', req, signal)

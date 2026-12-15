@@ -57,6 +57,7 @@ export interface StoreOptions {
 export function defaultSettings(): Settings {
   return {
     autoSuggest: true,
+    autoPresentation: true,
     suggestionModel: { mode: 'follow-default' },
     transcription: {
       providers: [
@@ -363,6 +364,8 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
       : { leftoverCount: 0 },
     settings: {
       autoSuggest: typeof settings.autoSuggest === 'boolean' ? settings.autoSuggest : base.settings.autoSuggest,
+      autoPresentation:
+        typeof settings.autoPresentation === 'boolean' ? settings.autoPresentation : base.settings.autoPresentation,
       suggestionModel:
         suggestionModel.mode === 'custom' || suggestionModel.mode === 'follow-default'
           ? (suggestionModel as unknown as Settings['suggestionModel'])

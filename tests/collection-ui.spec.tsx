@@ -12,6 +12,7 @@ import type { CollectionApi } from '../src/client/api.js'
 import { BoardPage } from '../src/client/board.js'
 import { apply } from '../src/client/index.js'
 import { MCB_CSS } from '../src/client/styles.js'
+import { titleFingerprint } from '../src/presentation.js'
 import {
   applyFilters,
   attentionCount,
@@ -143,6 +144,7 @@ function makeSnapshot(overrides: Partial<LibrarySnapshot> = {}): LibrarySnapshot
     counts: { all: 0, unsorted: 0, byChannel: {}, byCreator: {}, byTheme: {}, ready: 0, processing: 0, incomplete: 0 },
     settings: {
       autoSuggest: true,
+      autoPresentation: true,
       suggestionModel: { mode: 'follow-default' },
       transcription: { providers: [] },
       collection: {},
@@ -223,6 +225,7 @@ function fakeApi(snapshot: LibrarySnapshot, detail?: EntryDetail | null): Collec
     retryTaskStep: vi.fn(async () => ({ task: snapshot.tasks[0] })),
     cancelTask: vi.fn(async () => ({ task: snapshot.tasks[0] })),
     refreshEntry: vi.fn(async () => ({ taskId: 'task-refresh' })),
+    regeneratePresentation: vi.fn(async () => ({ entry: snapshot.entries[0] })),
   }
   return api as unknown as CollectionApi & Record<string, ReturnType<typeof vi.fn>>
 }
@@ -801,6 +804,7 @@ describe('Settings / tasks / add-content smoke', () => {
     const snap = makeSnapshot({
       settings: {
         autoSuggest: true,
+        autoPresentation: true,
         suggestionModel: { mode: 'follow-default' },
         transcription: {
           providers: [
@@ -997,6 +1001,99 @@ describe('Settings / tasks / add-content smoke', () => {
     fireEvent.click(screen.getByRole('button', { name: /识别链接/ }))
     await screen.findByText('没有在输入里找到链接。')
     expect((screen.getByLabelText('粘贴分享文案或链接') as HTMLTextAreaElement).value).toBe('只是一段没有链接的话')
+  })
+})
+
+describe('layered title presentation UI', () => {
+  beforeEach(() => {
+    try {
+      sessionStorage.clear()
+      localStorage.clear()
+    } catch {
+      // ignore
+    }
+  })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  const longCaption =
+    '如何搭建 AI 一人公司 上一条讲了 AI 一人公司能干什么，这条讲它是怎么做出来的，分三块。一、怎么做的：就调整了两处。上下文，从给 AI 一个知识库，变成让它读我的全部信息；思路，从我用 AI 干活，变成我雇 AI 干活。 #AI一人公司 #AI员工 #Claude #工作流'
+  const presentation = {
+    id: 'pres_1',
+    entryId: 'e1',
+    sourceFingerprint: titleFingerprint(longCaption),
+    status: 'ready' as const,
+    createdAt: '2026-12-15T12:00:00.000Z',
+    headline: '如何搭建 AI 一人公司',
+    summary: '作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。',
+    provider: 'dsh',
+    model: 'dsh-default',
+    modelLabel: 'DSH 默认测试模型',
+    generatedAt: '2026-12-15T12:00:08.000Z',
+  }
+
+  it('shows the short title, summary and folded original caption, and can re-extract', async () => {
+    const summary = entry({
+      id: 'e1',
+      title: longCaption,
+      presentation,
+      creatorId: 'c1',
+      themeId: null,
+    })
+    const detail: EntryDetail = {
+      entry: fullEntry({ id: 'e1', title: longCaption, presentation, themeId: null, themeSource: 'unsorted' }),
+      creator: creator({ id: 'c1', name: '中本葱' }),
+      tasks: [],
+      conversations: [],
+    }
+    const snap = makeSnapshot({
+      entries: [summary],
+      creators: [creator({ id: 'c1', name: '中本葱' })],
+      counts: { all: 1, unsorted: 1, byChannel: { douyin: 1 }, byCreator: { c1: 1 }, byTheme: {}, ready: 1, processing: 0, incomplete: 0 },
+    })
+    const api = fakeApi(snap, detail)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    const openButton = await screen.findByRole('button', { name: '打开收藏：如何搭建 AI 一人公司' })
+    expect(screen.queryByText(/上一条讲了/)).toBeNull()
+    fireEvent.click(openButton)
+    await screen.findByRole('button', { name: /让 DSH 分析/ })
+    expect(screen.getAllByText('如何搭建 AI 一人公司').length).toBeGreaterThan(0)
+    expect(screen.getByText('作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。')).toBeTruthy()
+    expect(screen.getByText(/AI 提炼 · 基于原始文案/)).toBeTruthy()
+    expect(screen.queryByTestId('original-caption')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /原始文案/ }))
+    const raw = await screen.findByTestId('original-caption')
+    expect(raw.textContent).toBe(longCaption)
+    expect(screen.getByText(/上一条讲了/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新提炼' }))
+    await waitFor(() => expect(api.regeneratePresentation).toHaveBeenCalledWith('e1'))
+  })
+
+  it('offers the long-caption automatic extraction toggle in settings', async () => {
+    const api = fakeApi(makeSnapshot())
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    fireEvent.click(screen.getByRole('button', { name: '模型与智能' }))
+    await screen.findByText(/长文案自动提炼短标题与摘要/)
+    const toggle = screen.getByLabelText('长文案自动提炼短标题与摘要') as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(api.updateSettings).toHaveBeenCalledWith({
+        patch: {
+          autoSuggest: true,
+          autoPresentation: false,
+          suggestionModel: { mode: 'follow-default' },
+        },
+      }),
+    )
   })
 })
 

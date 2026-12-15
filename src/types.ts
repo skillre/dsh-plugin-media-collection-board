@@ -173,6 +173,37 @@ export interface ThemeSuggestion {
 
 export type ThemeSource = 'unsorted' | 'adopted' | 'manual'
 
+export type PresentationStatus = 'generating' | 'ready' | 'failed' | 'stale'
+
+/**
+ * Derived display text for a platform caption.
+ *
+ * `Entry.title` is the platform's original caption and stays untouched. The
+ * fields here are a short headline, an optional one/two sentence summary, and
+ * the provenance needed to ignore stale or failed output. They are never the
+ * source of truth: the original caption is always displayed separately.
+ */
+export interface EntryPresentation {
+  id: string
+  entryId: string
+  /** Fingerprint of the caption this result was generated from. */
+  sourceFingerprint: string
+  status: PresentationStatus
+  createdAt: string
+  /** Short display title (AI output). Absent while generating or after failure. */
+  headline?: string
+  /** One or two sentences derived from the caption only. */
+  summary?: string
+  provider: string
+  model: string
+  modelLabel: string
+  reasoningEffort?: string
+  generatedAt?: string
+  /** True when the caption exceeded the model input budget and was truncated. */
+  sourceTruncated?: boolean
+  error?: Failure
+}
+
 export interface EntryStatus {
   info: EntryInfoState
   transcript: TranscriptState
@@ -206,6 +237,8 @@ export interface Entry {
   /** Newest last. Older snapshots are kept untouched. */
   commentSnapshots: CommentSnapshot[]
   suggestion?: ThemeSuggestion
+  /** Derived short title / summary. Never replaces `title`. */
+  presentation?: EntryPresentation
   sourceStatus: 'saved' | 'resolved' | 'unavailable'
   importSource: 'single' | 'creator'
   importNote?: string
@@ -240,6 +273,7 @@ export interface EntrySummary {
   transcriptProviderLabel?: string
   transcriptExcerpt?: string
   suggestion?: ThemeSuggestion
+  presentation?: EntryPresentation
   latestCommentAt?: string
   commentCount?: number
   sourceStatus: 'saved' | 'resolved' | 'unavailable'
@@ -337,6 +371,8 @@ export interface SuggestionModelSetting {
 
 export interface Settings {
   autoSuggest: boolean
+  /** Auto-extract a short headline + summary for long platform captions. */
+  autoPresentation: boolean
   suggestionModel: SuggestionModelSetting
   transcription: {
     providers: TranscriptionProviderConfig[]
@@ -525,7 +561,7 @@ export interface EntryFilters {
 
 export type SortKey = 'collected-desc' | 'published-desc' | 'published-asc' | 'title-asc'
 
-export type SearchField = 'title' | 'creator' | 'theme' | 'transcript' | 'note' | 'comments'
+export type SearchField = 'title' | 'summary' | 'creator' | 'theme' | 'transcript' | 'note' | 'comments'
 
 export interface SearchMatch {
   field: SearchField
@@ -679,6 +715,7 @@ export interface CancelTaskRequest {
 export interface UpdateSettingsRequest {
   patch: {
     autoSuggest?: boolean
+    autoPresentation?: boolean
     suggestionModel?: SuggestionModelSetting
     transcription?: { providers: TranscriptionProviderConfig[] }
     collection?: { external?: ExternalCollectionConfig }

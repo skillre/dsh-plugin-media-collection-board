@@ -450,13 +450,18 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   }
 
   // ---- models actions ----
-  const saveModelSettings = async (nextAuto: boolean, nextModel: SuggestionModelSetting): Promise<void> => {
+  const saveModelSettings = async (
+    nextAuto: boolean,
+    nextPresentation: boolean,
+    nextModel: SuggestionModelSetting,
+  ): Promise<void> => {
     if (modelSave === 'saving') return
     setModelSave('saving')
     setModelError('')
     try {
-      const patch: { autoSuggest: boolean; suggestionModel: SuggestionModelSetting } = {
+      const patch: { autoSuggest: boolean; autoPresentation: boolean; suggestionModel: SuggestionModelSetting } = {
         autoSuggest: nextAuto,
+        autoPresentation: nextPresentation,
         suggestionModel: nextModel,
       }
       await api.updateSettings({ patch })
@@ -469,6 +474,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   }
 
   const currentModel = settings.suggestionModel ?? { mode: 'follow-default' as const }
+  const autoPresentation = settings.autoPresentation !== false
   const modelOptions = models?.options ?? []
   const modelFailures = models?.failures ?? []
   let modelSelectValue = 'follow-default'
@@ -491,7 +497,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         ...(option.reasoningEffort ? { reasoningEffort: option.reasoningEffort } : {}),
       }
     } else return
-    void saveModelSettings(settings.autoSuggest === true, next)
+    void saveModelSettings(settings.autoSuggest === true, autoPresentation, next)
   }
 
   // ---- health summary ----
@@ -516,11 +522,16 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   if (settings.autoSuggest !== true) suggestionSummary = '已关闭自动建议'
   else if (currentModel.mode === 'custom') suggestionSummary = modelLabelOf(modelOptions.find((o) => sameModel(o, currentModel)), currentModel)
   else suggestionSummary = `跟随 DSH 默认模型${models?.defaultLabel ? `（${models.defaultLabel}）` : ''}`
+  let presentationSummary: string
+  if (!autoPresentation) presentationSummary = '已关闭自动提炼'
+  else if (currentModel.mode === 'custom') presentationSummary = modelLabelOf(modelOptions.find((o) => sameModel(o, currentModel)), currentModel)
+  else presentationSummary = `跟随 DSH 默认模型${models?.defaultLabel ? `（${models.defaultLabel}）` : ''}`
 
   const summaryLines: { key: string; value: string }[] = [
     { key: '抖音采集：', value: builtinDouyinLabel(health?.builtinDouyin?.status) },
     { key: '语音转写：', value: transcriptionSummary },
     { key: '主题建议：', value: suggestionSummary },
+    { key: '标题提炼：', value: presentationSummary },
     { key: '临时媒体：', value: tempSummary },
   ]
 
@@ -908,19 +919,19 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               type="checkbox"
               checked={auto}
               disabled={modelSave === 'saving'}
-              onChange={(event) => void saveModelSettings(event.target.checked, currentModel)}
+              onChange={(event) => void saveModelSettings(event.target.checked, autoPresentation, currentModel)}
             />
             新内容生成主题建议
           </label>
           <p className="mcb-hint-text">
-            自动发生的模型调用只有这一项：每条新文字稿就绪后，为它请求一次主题建议。关闭后仍可手动归类，也可在单条上点「重新建议」。不会自动采用建议，也不会改动你已经确定的分类。
+            每条新文字稿就绪后，为它请求一次主题建议。关闭后仍可手动归类，也可在单条上点「重新建议」。不会自动采用建议，也不会改动你已经确定的分类。
           </p>
           <label className="mcb-field" style={{ maxWidth: 480 }}>
             <span className="mcb-field-label">主题建议使用的模型</span>
             <select
               className="mcb-select"
               value={modelSelectValue}
-              disabled={modelSave === 'saving' || !auto}
+              disabled={modelSave === 'saving' || (!auto && !autoPresentation)}
               onChange={(event) => onModelSelect(event.target.value)}
             >
               <option value="follow-default">
@@ -938,7 +949,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               ) : null}
             </select>
           </label>
-          <p className="mcb-hint-text">建议会使用 DSH 当前模型，不会自动采用；只有你点「采用」才会创建或移动主题。</p>
+          <p className="mcb-hint-text">主题建议与下方的标题提炼使用同一个模型；建议只有你点「采用」才会创建或移动主题。</p>
           {modelOptions.length === 0 ? (
             <p className="mcb-hint-text">
               暂无可用模型。请在 DSH 的模型设置中配置模型；在那之前可以关闭自动建议，资料库的搜索、阅读、导入和手动归类都不依赖模型。
@@ -961,6 +972,25 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               保存失败：{modelError}
             </p>
           ) : null}
+        </section>
+
+        <section className="mcb-card-block" aria-label="标题与摘要">
+          <div className="mcb-block-head">
+            <h3>标题与摘要</h3>
+            {modelSave === 'saving' ? <span className="mcb-hint-text">保存中…</span> : modelSave === 'saved' ? <span className="mcb-ok-text">已保存</span> : null}
+          </div>
+          <label className="mcb-checklabel">
+            <input
+              type="checkbox"
+              checked={autoPresentation}
+              disabled={modelSave === 'saving'}
+              onChange={(event) => void saveModelSettings(auto, event.target.checked, currentModel)}
+            />
+            长文案自动提炼短标题与摘要
+          </label>
+          <p className="mcb-hint-text">
+            平台原始文案去掉话题标签后超过约 30 字时，在读取视频信息后自动请求一次模型，生成展示用短标题和摘要。摘要只压缩原始文案，不读取文字稿。关闭后仍可在详情里手动点「提炼标题与摘要」；没有可用模型或提炼失败时，会回退到截断的短标题，原文始终完整保留在详情中。
+          </p>
         </section>
 
         <section className="mcb-card-block" aria-label="智能分析">
@@ -1142,7 +1172,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               <span className="mcb-hint-text">{health?.tempDir?.path || '路径未知'}</span>
             </li>
             <li className="mcb-cap">
-              <span className="mcb-cap-label">主题建议模型</span>
+              <span className="mcb-cap-label">模型（主题建议 / 标题提炼）</span>
               <span className="mcb-chip" data-tone={health?.model?.status === 'ready' ? 'ok' : 'muted'}>
                 {health?.model?.status === 'ready' ? '可用' : '未就绪'}
               </span>
