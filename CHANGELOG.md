@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+### Fixed
+
+- 凭据引用名改用 DSH 合法的 POSIX 环境变量式名称：默认转写服务与新建自定义服务统一使用 `MEDIA_COLLECTION_BOARD_*`，保存转写设置、保存密钥与清除密钥时按 DSH 规则校验并拒绝 `media-collection-board:*` 等非法引用，避免写入全局 `.credentials.yaml` 后导致 credentials 服务启动失败。
+- 加载旧 `library.json` 时自动迁移遗留的 `media-collection-board:*` 引用并写回合法名称；DSH credentials 服务可用时，将旧引用下的密钥迁移到新引用并移除旧条目（已有合法新引用时保留新值，不触碰其他命名空间）。已因非法 key 无法启动的环境需先按 README 手工修复 `.credentials.yaml` 再加载新版。
+
 ## 0.2.1
 
 ### Changed

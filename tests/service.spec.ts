@@ -377,7 +377,7 @@ describe('transcription fallback and recovery', () => {
   it('skips a provider without a key and records the actual backup provider', async () => {
     const e = await env({
       runtime: {
-        resolveCredential: async (ref) => (ref.endsWith(':backup') ? 'backup-key' : undefined),
+        resolveCredential: async (ref) => (ref === 'MEDIA_COLLECTION_BOARD_BACKUP' ? 'backup-key' : undefined),
       },
     })
     await e.service.updateSettings({
@@ -666,20 +666,22 @@ describe('search, snapshot and conversations', () => {
       written.push(`${ref}=${value}`)
     }
     await expect(e.service.setCredential('other:ns', 'secret')).rejects.toBeInstanceOf(ServiceError)
-    const result = await e.service.setCredential('media-collection-board:custom', 'secret-value')
+    await expect(e.service.setCredential('media-collection-board:custom', 'secret-value')).rejects.toBeInstanceOf(ServiceError)
+    await expect(e.service.setCredential('MEDIA_COLLECTION_BOARD_CUSTOM-BAD', 'secret-value')).rejects.toBeInstanceOf(ServiceError)
+    const result = await e.service.setCredential('MEDIA_COLLECTION_BOARD_CUSTOM', 'secret-value')
     expect(result).toBeTruthy()
-    expect(written).toEqual(['media-collection-board:custom=secret-value'])
+    expect(written).toEqual(['MEDIA_COLLECTION_BOARD_CUSTOM=secret-value'])
     expect(JSON.stringify(e.service.data)).not.toContain('secret-value')
     await expect(e.service.updateSettings({ patch: { autoSuggest: false } })).resolves.toBeTruthy()
     expect(e.service.data.settings.autoSuggest).toBe(false)
     await expect(
       e.service.updateSettings({
-        patch: { transcription: { providers: [{ id: 'x', kind: 'openai-compatible', label: 'X', enabled: true, baseUrl: 'not a url', model: 'm', credentialRef: 'media-collection-board:x' }] } },
+        patch: { transcription: { providers: [{ id: 'x', kind: 'openai-compatible', label: 'X', enabled: true, baseUrl: 'not a url', model: 'm', credentialRef: 'MEDIA_COLLECTION_BOARD_X' }] } },
       }),
     ).rejects.toBeInstanceOf(ServiceError)
     const view = await e.service.settingsView()
     expect(view.health.ffmpeg.status).toBe('ok')
-    expect(view.credentialRefs).toContain('media-collection-board:siliconflow')
+    expect(view.credentialRefs).toContain('MEDIA_COLLECTION_BOARD_SILICONFLOW')
     expect(view.dataDir).toBe(e.dataDir)
   })
 })

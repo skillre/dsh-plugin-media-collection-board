@@ -9,9 +9,14 @@
 
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { LIBRARY_SCHEMA_VERSION } from './types.js'
+import {
+  LIBRARY_SCHEMA_VERSION,
+  credentialRefForId,
+  isValidCredentialRef,
+  migrateLegacyCredentialRef,
+} from './types.js'
 import type {
   CommentSnapshot,
   ConversationLink,
@@ -54,6 +59,12 @@ export interface StoreOptions {
   now?: () => string
 }
 
+/** A legacy credential reference rewritten while loading `library.json`. */
+export interface CredentialRefMigration {
+  from: string
+  to: string
+}
+
 export function defaultSettings(): Settings {
   return {
     autoSuggest: true,
@@ -68,7 +79,7 @@ export function defaultSettings(): Settings {
           enabled: true,
           baseUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
           model: 'FunAudioLLM/SenseVoiceSmall',
-          credentialRef: 'media-collection-board:siliconflow',
+          credentialRef: credentialRefForId('siliconflow'),
           timeoutMs: 120000,
         },
       ],
@@ -108,17 +119,24 @@ export class LibraryStore {
   readonly dataDir: string
   readonly libraryPath: string
   readonly tmpDir: string
+  /** Legacy refs rewritten at load; DSH credential entries still need moving. */
+  readonly credentialRefMigrations: readonly CredentialRefMigration[]
   private data: LibraryData
   private readonly now: () => string
   private readonly listeners = new Set<() => void>()
   private chain: Promise<unknown> = Promise.resolve()
 
-  private constructor(options: StoreOptions, data: LibraryData) {
+  private constructor(
+    options: StoreOptions,
+    data: LibraryData,
+    credentialRefMigrations: CredentialRefMigration[] = [],
+  ) {
     this.dataDir = options.dataDir
     this.libraryPath = join(options.dataDir, 'library.json')
     this.tmpDir = join(options.dataDir, 'tmp')
     this.now = options.now ?? (() => new Date().toISOString())
     this.data = data
+    this.credentialRefMigrations = credentialRefMigrations
   }
 
   static async open(options: StoreOptions): Promise<LibraryStore> {
@@ -126,14 +144,15 @@ export class LibraryStore {
     await mkdir(join(options.dataDir, 'tmp'), { recursive: true })
     let data: LibraryData | undefined
     let warnings: string[] = []
+    const now = options.now?.() ?? new Date().toISOString()
     try {
       const raw = await readFile(join(options.dataDir, 'library.json'), 'utf8')
       const parsed: unknown = JSON.parse(raw)
-      data = normalizeLoaded(parsed, options.now?.() ?? new Date().toISOString())
+      data = normalizeLoaded(parsed, now)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code
       if (code === 'ENOENT') {
-        data = emptyLibrary(options.now?.())
+        data = emptyLibrary(now)
       } else {
         // Preserve the unreadable file before starting a fresh library.
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -144,13 +163,24 @@ export class LibraryStore {
         } catch {
           warnings = ['原有 library.json 无法读取，且备份失败；当前启动使用空库。']
         }
-        data = emptyLibrary(options.now?.())
+        data = emptyLibrary(now)
         data.warnings = warnings
         await writeJsonAtomic(join(options.dataDir, 'library.json'), data)
       }
     }
-    const store = new LibraryStore(options, data)
-    return store
+    const credentialRefMigrations = migrateStoredCredentialRefs(data)
+    if (credentialRefMigrations.length > 0) {
+      data.revision += 1
+      data.updatedAt = now
+      try {
+        await writeJsonAtomic(join(options.dataDir, 'library.json'), data)
+      } catch (error) {
+        data.warnings.push(
+          `凭据引用迁移已应用，但写回 library.json 失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    return new LibraryStore(options, data, credentialRefMigrations)
   }
 
   /**
@@ -203,7 +233,19 @@ export class LibraryStore {
         }
       }
     }
-    return new LibraryStore(options, data)
+    const credentialRefMigrations = migrateStoredCredentialRefs(data)
+    if (credentialRefMigrations.length > 0) {
+      data.revision += 1
+      data.updatedAt = now
+      try {
+        writeJsonSyncAtomic(libraryPath, data)
+      } catch (error) {
+        data.warnings.push(
+          `凭据引用迁移已应用，但写回 library.json 失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    return new LibraryStore(options, data, credentialRefMigrations)
   }
 
   /** Read-only view of the current snapshot. Callers must not mutate it. */
@@ -318,12 +360,75 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   }
 }
 
+function writeJsonSyncAtomic(path: string, value: unknown): void {
+  const tmp = `${path}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    renameSync(tmp, path)
+  } catch (error) {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      /* ignore cleanup failure */
+    }
+    throw error
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
+}
+
+/**
+ * Rewrite stored credential references that the old plugin built from its
+ * `media-collection-board:` pseudo-namespace. DSH CredentialRefs are flat
+ * environment-variable-shaped names, so `:` and `-` are never valid there.
+ *
+ * The mapping is deterministic (invalid tails are uppercased with `_`), keeps
+ * already-valid references intact, and disambiguates collisions with a short
+ * hash. `LibraryStore` hands the returned pairs to the credential service so
+ * any secret still stored under a legacy ref can be moved to its successor.
+ */
+export function migrateStoredCredentialRefs(data: LibraryData): CredentialRefMigration[] {
+  const slots: { credentialRef: string }[] = []
+  const used = new Set<string>()
+  const collect = (value: unknown): void => {
+    if (value === null || typeof value !== 'object') return
+    const ref = (value as { credentialRef?: unknown }).credentialRef
+    if (typeof ref !== 'string') return
+    if (isValidCredentialRef(ref)) used.add(ref)
+    else slots.push(value as { credentialRef: string })
+  }
+
+  for (const provider of data.settings.transcription.providers) collect(provider)
+  collect(data.settings.collection.external)
+  if (slots.length === 0) return []
+
+  const mapping = new Map<string, string>()
+  const migrations: CredentialRefMigration[] = []
+  for (const slot of slots) {
+    const from = slot.credentialRef
+    let to = mapping.get(from)
+    if (to === undefined) {
+      const base = migrateLegacyCredentialRef(from) ?? credentialRefForId(from)
+      to = base
+      if (used.has(to)) {
+        const digest = createHash('sha1').update(from).digest('hex').slice(0, 8).toUpperCase()
+        to = `${base}_${digest}`
+        let sequence = 2
+        while (used.has(to)) to = `${base}_${digest}_${sequence++}`
+      }
+      used.add(to)
+      mapping.set(from, to)
+      migrations.push({ from, to })
+    }
+    slot.credentialRef = to
+  }
+  return migrations
 }
 
 /**

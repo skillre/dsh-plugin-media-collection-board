@@ -815,7 +815,7 @@ describe('Settings / tasks / add-content smoke', () => {
               enabled: true,
               baseUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
               model: 'FunAudioLLM/SenseVoiceSmall',
-              credentialRef: 'media-collection-board:siliconflow',
+              credentialRef: 'MEDIA_COLLECTION_BOARD_SILICONFLOW',
             },
           ],
         },
@@ -886,6 +886,23 @@ describe('Settings / tasks / add-content smoke', () => {
     await screen.findByText('brew install ffmpeg')
     fireEvent.click(screen.getByRole('button', { name: /返回看板/ }))
     await screen.findByText('收藏看板')
+  })
+
+  it('creates new custom transcription providers with a valid DSH credential ref', async () => {
+    const api = fakeApi(makeSnapshot())
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    fireEvent.click(screen.getByRole('button', { name: '+ 添加自定义转写服务' }))
+    const input = screen.getByLabelText('凭据引用名（非密钥本身）') as HTMLInputElement
+    expect(input.value).toMatch(/^MEDIA_COLLECTION_BOARD_CUSTOM_[A-Z0-9]+$/)
+    fireEvent.click(screen.getByRole('button', { name: '保存服务配置' }))
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
+    const call = (api.updateSettings as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0] as {
+      patch: { transcription: { providers: { credentialRef: string }[] } }
+    }
+    expect(call.patch.transcription.providers[0]!.credentialRef).toBe(input.value)
   })
 
   it('shows task failure reasons and retries only the failed step', async () => {

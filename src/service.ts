@@ -15,6 +15,8 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import {
   CREDENTIAL_PREFIX,
+  credentialRefForId,
+  isManagedCredentialRef,
   type AdoptSuggestionRequest,
   type AdoptSuggestionResponse,
   type CapabilityId,
@@ -161,6 +163,17 @@ function defaultId(prefix: string): string {
 
 function emptyStatus(): EntryStatus {
   return { info: 'saved', transcript: 'queued', comments: 'queued' }
+}
+
+function managedCredentialRef(ref: string, label: string): string {
+  const value = ref.trim()
+  if (!isManagedCredentialRef(value)) {
+    throw new ServiceError(
+      'invalid-request',
+      `${label}必须是以 ${CREDENTIAL_PREFIX} 开头的合法凭据引用名（只能包含字母、数字、下划线，且不能以数字开头）。`,
+    )
+  }
+  return value
 }
 
 function splitParagraphs(text: string, maxChars = 600): TranscriptParagraph[] {
@@ -384,6 +397,7 @@ export class CollectionService {
    * in "running" after a process restart.
    */
   async start(): Promise<void> {
+    await this.migrateLegacyCredentialEntries()
     let leftover = 0
     try {
       const stats = await this.media.directoryStats(this.store.tmpDir)
@@ -426,6 +440,36 @@ export class CollectionService {
     this.invalidateHealth()
     for (const taskId of queuedTasks) this.requestTask(taskId)
     await this.scheduleAutoPresentations()
+  }
+
+  /**
+   * Move a value sitting under a pre-fix `media-collection-board:*` reference to
+   * the valid successor recorded when `library.json` was loaded. Best effort:
+   * credentials may be absent (the original broken state), and a failure must
+   * never keep the collection board from starting. Only references are logged;
+   * secret values never leave the credential service.
+   */
+  private async migrateLegacyCredentialEntries(): Promise<void> {
+    const migrations = this.store.credentialRefMigrations
+    if (migrations.length === 0) return
+    const { resolveCredential, setCredential, unsetCredential } = this.runtime
+    if (resolveCredential === undefined || setCredential === undefined || unsetCredential === undefined) return
+    for (const { from, to } of migrations) {
+      try {
+        const legacy = await resolveCredential(from)
+        if (legacy === undefined || legacy.trim() === '') continue
+        const current = await resolveCredential(to)
+        if (current === undefined || current.trim() === '') {
+          await setCredential(to, legacy)
+        }
+        await unsetCredential(from)
+      } catch (error) {
+        this.log(
+          'warn',
+          `credential ref migration ${from} -> ${to} failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
   }
 
   close(): void {
@@ -1799,10 +1843,10 @@ export class CollectionService {
               throw new ServiceError('invalid-request', '转写服务地址必须是 http(s) URL。')
             }
           }
-          const credentialRef = String(raw.credentialRef ?? '').trim() || `${CREDENTIAL_PREFIX}${id}`
-          if (!credentialRef.startsWith(CREDENTIAL_PREFIX)) {
-            throw new ServiceError('invalid-request', '转写服务只能引用收藏看板命名空间下的凭据。')
-          }
+          const credentialRef = managedCredentialRef(
+            String(raw.credentialRef ?? '').trim() || credentialRefForId(id),
+            `转写服务「${raw.label ?? id}」的凭据引用名`,
+          )
           providers.push({
             id,
             kind,
@@ -1831,10 +1875,11 @@ export class CollectionService {
               throw new ServiceError('invalid-request', '外部采集服务地址不是有效 URL。')
             }
           }
-          const ref = external.credentialRef?.trim()
-          if (ref !== undefined && ref !== '' && !ref.startsWith(CREDENTIAL_PREFIX)) {
-            throw new ServiceError('invalid-request', '外部采集服务只能引用收藏看板命名空间下的凭据。')
-          }
+          const rawRef = external.credentialRef?.trim()
+          const ref =
+            rawRef !== undefined && rawRef !== ''
+              ? managedCredentialRef(rawRef, '外部采集服务的凭据引用名')
+              : rawRef
           draft.settings.collection.external = {
             enabled: external.enabled === true,
             ...(external.label !== undefined ? { label: external.label } : {}),
@@ -1852,24 +1897,24 @@ export class CollectionService {
   }
 
   async setCredential(ref: string, value: string): Promise<{ credentialRefs: string[]; health: HealthSnapshot }> {
-    if (!ref.startsWith(CREDENTIAL_PREFIX)) throw new ServiceError('invalid-request', '只能写入收藏看板命名空间下的凭据。')
+    const credentialRef = managedCredentialRef(ref, '凭据引用名')
     if (typeof value !== 'string' || value.trim() === '') throw new ServiceError('invalid-request', '请输入凭据内容。')
     if (this.runtime.resolveCredential === undefined) throw new ServiceError('unsupported', '当前运行时没有可用的凭据服务。')
     // The service exposes a resolve-only face for security; writing is done by
     // the Host wiring through this optional hook. Kept optional for tests.
     const setter = this.runtime.setCredential
     if (setter === undefined) throw new ServiceError('unsupported', '当前运行时没有可用的凭据写入能力。')
-    await setter(ref, value.trim())
+    await setter(credentialRef, value.trim())
     this.providerTests.clear()
     this.invalidateHealth()
     return { credentialRefs: await this.listCredentialRefs(), health: await this.health(true) }
   }
 
   async clearCredential(ref: string): Promise<{ credentialRefs: string[]; health: HealthSnapshot }> {
-    if (!ref.startsWith(CREDENTIAL_PREFIX)) throw new ServiceError('invalid-request', '只能清除收藏看板命名空间下的凭据。')
+    const credentialRef = managedCredentialRef(ref, '凭据引用名')
     const unsetter = this.runtime.unsetCredential
     if (unsetter === undefined) throw new ServiceError('unsupported', '当前运行时没有可用的凭据清除能力。')
-    await unsetter(ref)
+    await unsetter(credentialRef)
     this.providerTests.clear()
     this.invalidateHealth()
     return { credentialRefs: await this.listCredentialRefs(), health: await this.health(true) }
@@ -1882,7 +1927,7 @@ export class CollectionService {
     if (settings.collection.external?.credentialRef !== undefined) refs.add(settings.collection.external.credentialRef)
     try {
       for (const ref of (await this.runtime.listCredentialRefs?.()) ?? []) {
-        if (ref.startsWith(CREDENTIAL_PREFIX)) refs.add(ref)
+        if (isManagedCredentialRef(ref)) refs.add(ref)
       }
     } catch {
       /* listing is best-effort */

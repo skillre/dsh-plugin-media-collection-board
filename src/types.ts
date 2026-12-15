@@ -12,7 +12,40 @@ export const PANEL_ID = 'media-collection-board'
 export const ENDPOINT = 'media-collection'
 export const ROUTE_PATH = `/api/${ENDPOINT}`
 export const LIBRARY_SCHEMA_VERSION = 1
-export const CREDENTIAL_PREFIX = 'media-collection-board:'
+/** Every credential reference this plugin owns starts with this valid POSIX prefix. */
+export const CREDENTIAL_PREFIX = 'MEDIA_COLLECTION_BOARD_'
+/** Pre-fix prefix. The ':' can never be part of a DSH CredentialRef. */
+export const LEGACY_CREDENTIAL_PREFIX = 'media-collection-board:'
+/** DSH CredentialRef grammar: an environment-variable-shaped POSIX identifier. */
+export const CREDENTIAL_REF_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+export function isValidCredentialRef(value: string): boolean {
+  return CREDENTIAL_REF_NAME_PATTERN.test(value)
+}
+
+function credentialRefSuffix(value: string): string {
+  return value
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase()
+}
+
+/** Derive a valid plugin-owned reference name from a provider id. */
+export function credentialRefForId(id: string): string {
+  return `${CREDENTIAL_PREFIX}${credentialRefSuffix(id) || 'DEFAULT'}`
+}
+
+/** Map a pre-fix `media-collection-board:*` reference to its valid successor. */
+export function migrateLegacyCredentialRef(ref: string): string | undefined {
+  if (!ref.startsWith(LEGACY_CREDENTIAL_PREFIX)) return undefined
+  const tail = ref.slice(LEGACY_CREDENTIAL_PREFIX.length)
+  return `${CREDENTIAL_PREFIX}${credentialRefSuffix(tail) || 'DEFAULT'}`
+}
+
+/** True only for a valid DSH reference that belongs to this plugin's namespace. */
+export function isManagedCredentialRef(value: string): boolean {
+  return value.startsWith(CREDENTIAL_PREFIX) && isValidCredentialRef(value)
+}
 
 // ---------------------------------------------------------------------------
 // States and error categories

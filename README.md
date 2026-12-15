@@ -8,7 +8,7 @@
 
 需求与设计见 [`docs/自媒体收藏看板-需求与设计-v0.2.md`](docs/自媒体收藏看板-需求与设计-v0.2.md)，开发计划与任务拆解见 [`docs/开发计划-v0.1.md`](docs/开发计划-v0.1.md)。
 
-状态：`0.2.1` alpha（已在隔离 profile 中真实挂载并跑通添加/预览/收藏流程；验证明细见 [`docs/验证记录.md`](docs/验证记录.md)）
+状态：`0.2.2` alpha（已在隔离 profile 中真实挂载并跑通添加/预览/收藏流程；验证明细见 [`docs/验证记录.md`](docs/验证记录.md)）
 
 ## 功能
 
@@ -52,7 +52,7 @@
 
 - **一份档案一份库**：默认 `$DSH_PROFILE_DIR/media-collection-board/`（否则 `$DSH_HOME/media-collection-board/`，最后 `~/.dsh/media-collection-board/`）。可用插件行 `config.dataDir`（绝对路径或 `~/…`）覆盖。跨工作区、跨会话共用同一份。数据文件是 `library.json`（原子写入，损坏时保留 `library.json.corrupt-*` 备份）。
 - **不保存视频或音频**：只在 `<dataDir>/tmp/<taskId>/` 临时下载、抽音频；任务成功/失败/取消都会清理，启动时清理遗留。资料库只保存文字稿、评论快照与笔记。
-- **凭据**：只经 DSH `ctx.credentials` 读写（`media-collection-board:*` 命名空间）；`library.json`、页面、工具参数与错误日志中不出现密钥。设置页密钥输入为密码型且保存后不回显。
+- **凭据**：只经 DSH `ctx.credentials` 读写；引用名必须是以 `MEDIA_COLLECTION_BOARD_` 开头、仅含字母/数字/下划线的合法环境变量式名称（DSH CredentialRef 规则 `^[A-Za-z_][A-Za-z0-9_]*$`）；`library.json`、页面、工具参数与错误日志中不出现密钥。设置页密钥输入为密码型且保存后不回显。
 - **外部请求**：抖音分享页/短链/ttwid 注册（由内置采集触发）；转写服务地址（由你启用的转写服务触发）；DSH 模型（主题建议 / 长文案标题与摘要 / 原生对话）；可选的抖音首页可达性检测。不会把内容悄悄发送到未说明的第三方。
 - **删除**：删收藏只删本地条目、文字稿、快照、建议与会话关联，不删 DSH 会话，也不删原始视频。删主题不删收藏。没有删除工具。
 
@@ -90,6 +90,24 @@ npm run check      # typecheck + test + build + publint + npm pack dry-run
 
 - Host 代码在 `src/`（NodeNext ESM，相对导入带 `.js`）；Client 代码在 `src/client/`（esbuild 打成 `lib/client.js` 的 DSH module envelope，仅 `react` 外置）。
 - 运行时 API 的核对依据见 `docs/开发计划-v0.1.md` §3.2；改动 DSH 接口时先用 `cordis_inspect` 重新确认。
+
+## 旧版凭据引用修复说明
+
+0.2.1 及更早版本会把转写密钥引用写成 `media-collection-board:siliconflow` 这类带冒号的名字。DSH 的凭据引用是环境变量式的 POSIX 标识符，`:` 和 `-` 都不合法；旧版保存密钥时可能成功写入全局 `~/.dsh/.credentials.yaml`，但下次启动加载该文件时 credentials 服务会启动失败，桌面端表现为「应用无法启动或已意外停止」。
+
+修复后的插件在能够启动时会：
+
+- 自动把 `library.json` 中遗留的旧引用迁移为合法名称（例如 `media-collection-board:siliconflow` → `MEDIA_COLLECTION_BOARD_SILICONFLOW`）并立即写回；
+- 在 `credentials` 服务可用的前提下，把旧引用下的密钥搬到新引用并移除旧条目（已有合法新引用时保留新值，不改动其他插件命名空间的引用）；
+- 在保存转写设置、保存密钥、清除密钥时按 DSH 规则校验，非法引用直接拒绝。
+
+**如果旧非法 key 已经让 DSH 无法启动**，插件还没有机会运行，请先备份并手工修复 `~/.dsh/.credentials.yaml`：只把 `refs` 里的旧 key 改成对应合法名称、保持值不变。最常见的内置服务是：
+
+```text
+media-collection-board:siliconflow  →  MEDIA_COLLECTION_BOARD_SILICONFLOW
+```
+
+一般规则是把旧前缀换成 `MEDIA_COLLECTION_BOARD_`，尾部转为大写、非字母数字字符换成 `_`。改完后重启 DSH，再升级/加载新版插件；之后资料库中的旧引用会自动对齐。不要通过重装客户端或清空 profile 来处理，该凭据文件是全局共享的。
 
 ## License
 

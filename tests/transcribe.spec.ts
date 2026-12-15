@@ -16,7 +16,7 @@ const siliconflow: TranscriptionProviderConfig = {
   enabled: true,
   baseUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
   model: 'FunAudioLLM/SenseVoiceSmall',
-  credentialRef: 'media-collection-board:siliconflow',
+  credentialRef: 'MEDIA_COLLECTION_BOARD_SILICONFLOW',
 }
 
 function customProvider(overrides: Partial<TranscriptionProviderConfig> = {}): TranscriptionProviderConfig {
@@ -27,7 +27,7 @@ function customProvider(overrides: Partial<TranscriptionProviderConfig> = {}): T
     enabled: true,
     baseUrl: 'https://transcribe.test/v1/audio/transcriptions',
     model: 'whisper-1',
-    credentialRef: 'media-collection-board:custom',
+    credentialRef: 'MEDIA_COLLECTION_BOARD_CUSTOM',
     ...overrides,
   }
 }

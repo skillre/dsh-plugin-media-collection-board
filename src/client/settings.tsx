@@ -8,6 +8,7 @@
  */
 import React from 'react'
 import type { CollectionApi } from './api.js'
+import { CREDENTIAL_PREFIX, credentialRefForId } from '../types.js'
 import type {
   CapabilityLine,
   ExternalCollectionConfig,
@@ -252,7 +253,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
       baseUrl: '',
       model: '',
       language: '',
-      credentialRef: 'media-collection-board:' + suffix,
+      credentialRef: credentialRefForId('custom-' + suffix),
     }
     setProviders((prev) => [...prev, next])
     setProvidersDirty(true)
@@ -620,7 +621,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
             </div>
           </div>
           <p className="mcb-hint-text">
-            按列表顺序作为主用 / 备用：主用失败时会自动尝试下一个已启用的服务。音频只会发送给实际使用的转写服务。密钥由 DSH 凭据机制保存，这里只显示引用名，永远不回显密钥内容。
+            按列表顺序作为主用 / 备用：主用失败时会自动尝试下一个已启用的服务。音频只会发送给实际使用的转写服务。密钥由 DSH 凭据机制保存，这里只显示引用名，永远不回显密钥内容。引用名须以 {CREDENTIAL_PREFIX} 开头，只能包含字母、数字和下划线。
           </p>
           {providersSave === 'saved' && !providersDirty ? <p className="mcb-ok-text">服务配置已保存。</p> : null}
           {providersSave === 'error' ? (
@@ -743,6 +744,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                       className="mcb-input"
                       value={provider.credentialRef}
                       onChange={(event) => patchProvider(index, { credentialRef: event.target.value })}
+                      placeholder={`${CREDENTIAL_PREFIX}SILICONFLOW`}
                       disabled={providersSave === 'saving'}
                     />
                   </label>
@@ -865,6 +867,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                   setExtDirty(true)
                   setExtSave('idle')
                 }}
+                placeholder={`${CREDENTIAL_PREFIX}CUSTOM`}
                 disabled={extSave === 'saving'}
               />
             </label>

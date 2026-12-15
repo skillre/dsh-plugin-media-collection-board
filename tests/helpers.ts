@@ -14,7 +14,7 @@ export const SILICONFLOW: TranscriptionProviderConfig = {
   enabled: true,
   baseUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
   model: 'FunAudioLLM/SenseVoiceSmall',
-  credentialRef: 'media-collection-board:siliconflow',
+  credentialRef: 'MEDIA_COLLECTION_BOARD_SILICONFLOW',
   timeoutMs: 5000,
 }
 
@@ -25,7 +25,7 @@ export const BACKUP_PROVIDER: TranscriptionProviderConfig = {
   enabled: true,
   baseUrl: 'https://backup.example.test/v1/audio/transcriptions',
   model: 'whisper-backup',
-  credentialRef: 'media-collection-board:backup',
+  credentialRef: 'MEDIA_COLLECTION_BOARD_BACKUP',
   timeoutMs: 5000,
 }
 
@@ -134,10 +134,13 @@ export interface TestEnvOptions {
   runtime?: Partial<CollectionRuntime>
   comments?: CommentSnapshot
   setup?: (runtime: CollectionRuntime) => void
+  /** Write fixtures (for example a legacy library.json) before the store opens. */
+  beforeOpen?: (dataDir: string) => void | Promise<void>
 }
 
 export async function makeTestEnv(options: TestEnvOptions = {}): Promise<TestEnv> {
   const dataDir = await mkdtemp(join(tmpdir(), 'media-collection-board-test-'))
+  await options.beforeOpen?.(dataDir)
   const store = await LibraryStore.open({ dataDir })
   let clock = Date.UTC(2026, 11, 14, 13, 0, 0)
   const now = (): string => new Date(clock++).toISOString()
@@ -154,7 +157,8 @@ export async function makeTestEnv(options: TestEnvOptions = {}): Promise<TestEnv
       providerLabel: req.provider.label,
       model: req.provider.model,
     }),
-    resolveCredential: async (ref) => (ref.endsWith(':siliconflow') || ref.endsWith(':backup') ? 'test-key' : undefined),
+    resolveCredential: async (ref) =>
+      ref === SILICONFLOW.credentialRef || ref === BACKUP_PROVIDER.credentialRef ? 'test-key' : undefined,
     setCredential: async () => undefined,
     unsetCredential: async () => undefined,
     llm: fakeLlm(JSON.stringify({ kind: 'new', name: '内容方法' })),
