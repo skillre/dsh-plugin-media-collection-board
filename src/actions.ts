@@ -15,10 +15,10 @@ import type {
   ConfirmImportResponse,
   ConversationContextRequest,
   ConversationContextResponse,
-  CreateThemeRequest,
+  CreateCategoryRequest,
   Creator,
   DeleteEntryResponse,
-  DeleteThemeRequest,
+  DeleteCategoryRequest,
   DismissSuggestionRequest,
   EntryDetail,
   EntrySummary,
@@ -27,22 +27,29 @@ import type {
   LinkConversationRequest,
   LinkConversationResponse,
   MaintenanceState,
+  MergeCategoriesRequest,
+  MergeCategoriesResponse,
   PreviewImportResponse,
   ProviderStatus,
   RefreshEntryRequest,
   RefreshEntryResponse,
+  RegenerateEntryTagsRequest,
   RegenerateSuggestionRequest,
-  RenameThemeRequest,
+  RemoveEntryTagRequest,
+  RestoreEntryTagRequest,
+  RenameCategoryRequest,
   ReorderCreatorsRequest,
-  ReorderThemesRequest,
+  ReorderCategoriesRequest,
   RetryTaskStepRequest,
   SearchRequest,
   SearchResponse,
   SetCredentialRequest,
   SettingsView,
   TaskRecord,
-  Theme,
+  Category,
+  DismissMigrationRequest,
   UpdateEntryRequest,
+  UpdateEntryTagsResponse,
   UpdateSettingsRequest,
 } from './types.js'
 
@@ -54,23 +61,23 @@ export interface UpdateEntryResponse {
   entry: EntrySummary
 }
 
-export interface CreateThemeResponse {
-  theme: Theme
+export interface CreateCategoryResponse {
+  category: Category
 }
 
-export interface RenameThemeResponse {
-  theme: Theme
+export interface RenameCategoryResponse {
+  category: Category
 }
 
-export interface ReorderThemesResponse {
-  themes: Theme[]
+export interface ReorderCategoriesResponse {
+  categories: Category[]
 }
 
-export interface DeleteThemeResponse {
-  deletedThemeId: string
+export interface DeleteCategoryResponse {
+  deletedCategoryId: string
   movedEntryIds: string[]
-  /** When deleting into an existing same-name theme, the surviving target. */
-  targetThemeId?: string
+  /** When deleting into an existing same-name category, the surviving target. */
+  targetCategoryId?: string
 }
 
 export interface ReorderCreatorsResponse {
@@ -136,15 +143,20 @@ export interface CollectionActionMap {
   previewImport: { payload: ImportPreviewRequest; result: PreviewImportResponse }
   confirmImport: { payload: ConfirmImportRequest; result: ConfirmImportResponse }
   updateEntry: { payload: UpdateEntryRequest; result: UpdateEntryResponse }
-  createTheme: { payload: CreateThemeRequest; result: CreateThemeResponse }
-  renameTheme: { payload: RenameThemeRequest; result: RenameThemeResponse }
-  reorderThemes: { payload: ReorderThemesRequest; result: ReorderThemesResponse }
-  deleteTheme: { payload: DeleteThemeRequest; result: DeleteThemeResponse }
+  createCategory: { payload: CreateCategoryRequest; result: CreateCategoryResponse }
+  renameCategory: { payload: RenameCategoryRequest; result: RenameCategoryResponse }
+  reorderCategories: { payload: ReorderCategoriesRequest; result: ReorderCategoriesResponse }
+  deleteCategory: { payload: DeleteCategoryRequest; result: DeleteCategoryResponse }
+  mergeCategories: { payload: MergeCategoriesRequest; result: MergeCategoriesResponse }
   reorderCreators: { payload: ReorderCreatorsRequest; result: ReorderCreatorsResponse }
   adoptSuggestion: { payload: AdoptSuggestionRequest; result: AdoptSuggestionResponse }
   dismissSuggestion: { payload: DismissSuggestionRequest; result: DismissSuggestionResponse }
   regenerateSuggestion: { payload: RegenerateSuggestionRequest; result: RegenerateSuggestionResponse }
   regeneratePresentation: { payload: { id: string }; result: RegeneratePresentationResponse }
+  removeEntryTag: { payload: RemoveEntryTagRequest; result: UpdateEntryTagsResponse }
+  restoreEntryTag: { payload: RestoreEntryTagRequest; result: UpdateEntryTagsResponse }
+  regenerateEntryTags: { payload: RegenerateEntryTagsRequest; result: UpdateEntryTagsResponse }
+  dismissMigration: { payload: DismissMigrationRequest; result: { dismissed: boolean } }
   refreshEntry: { payload: RefreshEntryRequest; result: RefreshEntryResponse }
   deleteEntry: { payload: DeleteEntryRequest; result: DeleteEntryResponse }
   retryTaskStep: { payload: RetryTaskStepRequest; result: RetryTaskStepResponse }
@@ -171,15 +183,20 @@ export const COLLECTION_ACTIONS: readonly CollectionAction[] = [
   'previewImport',
   'confirmImport',
   'updateEntry',
-  'createTheme',
-  'renameTheme',
-  'reorderThemes',
-  'deleteTheme',
+  'createCategory',
+  'renameCategory',
+  'reorderCategories',
+  'deleteCategory',
+  'mergeCategories',
   'reorderCreators',
   'adoptSuggestion',
   'dismissSuggestion',
   'regenerateSuggestion',
   'regeneratePresentation',
+  'removeEntryTag',
+  'restoreEntryTag',
+  'regenerateEntryTags',
+  'dismissMigration',
   'refreshEntry',
   'deleteEntry',
   'retryTaskStep',

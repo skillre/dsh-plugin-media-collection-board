@@ -31,9 +31,10 @@ export const BACKUP_PROVIDER: TranscriptionProviderConfig = {
 
 export function fakeLlm(text: string, options: { fail?: boolean } = {}): SuggestionLlm {
   return {
-    async *stream(_options: SuggestionGenerateOptions): AsyncIterable<unknown> {
+    async *stream(requestOptions: SuggestionGenerateOptions): AsyncIterable<unknown> {
       if (options.fail) throw new Error('model unavailable (fake)')
-      yield { type: 'text-delta', index: 0, text }
+      const system = typeof requestOptions.system === 'string' ? requestOptions.system : ''
+      yield { type: 'text-delta', index: 0, text: system.includes('内容标签') ? '{"tags":[]}' : text }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }

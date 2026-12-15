@@ -1,10 +1,10 @@
 /**
- * Model-driven theme suggestion (design §5.3, plan §3.8).
+ * Model-driven category suggestion (design §5.3, plan §3.8).
  *
  * Pure, injectable and side-effect free: this module never touches storage,
- * themes or entries. It builds the minimal program-contract prompt, calls the
+ * categories or entries. It builds the minimal program-contract prompt, calls the
  * supplied `ctx.llm`-shaped stream once, validates the single JSON answer and
- * returns a `ThemeSuggestion` record for the caller to persist.
+ * returns a `CategorySuggestion` record for the caller to persist.
  *
  * Cancellation contract: when the caller-supplied `AbortSignal` is aborted
  * (before the call, during streaming, or right after the stream ends), this
@@ -17,7 +17,7 @@
 import type {
   Failure,
   SuggestionCandidate,
-  ThemeSuggestion,
+  CategorySuggestion,
 } from './types.js'
 
 // ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ export interface SuggestionModelRef {
   label?: string
 }
 
-export interface SuggestionThemeRef {
+export interface SuggestionCategoryRef {
   id: string
   name: string
 }
@@ -43,8 +43,8 @@ export interface SuggestionInput {
   transcriptText: string
   title?: string
   authorName?: string
-  /** Themes of THIS creator only. */
-  existingThemes: SuggestionThemeRef[]
+  /** Categories of THIS creator only. */
+  existingCategories: SuggestionCategoryRef[]
   /** Names the user previously chose for this creator (optional, preference only). */
   preferenceExamples?: string[]
   model: SuggestionModelRef
@@ -80,7 +80,7 @@ const MAX_NEW_THEME_NAME_CHARS = 24
 const MAX_NEW_THEME_NAME_WORDS = 8
 const MAX_TECHNICAL_CHARS = 180
 
-const FAILURE_MESSAGE = '暂时没有主题建议，DSH 模型这次没有给出结果。'
+const FAILURE_MESSAGE = '暂时没有分类建议，DSH 模型这次没有给出结果。'
 const FAILURE_HINT = '可以稍后点「重新建议」，或在设置里检查 DSH 模型。'
 
 const THIRD_PARTY_NOTICE =
@@ -88,19 +88,19 @@ const THIRD_PARTY_NOTICE =
 
 /** Stable program-contract prompt (no persona, no role-play, no editable rubric). */
 export const SUGGESTION_SYSTEM_PROMPT = [
-  '【程序任务】为一个视频条目至多提出一个主题建议，供用户之后确认。只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或其他文字。',
+  '【程序任务】为一个视频条目至多提出一个分类建议，供用户之后确认。只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或其他文字。',
   '',
-  '只看本次输入提供的标题、作者、该博主已有主题、用户以往的归类偏好和视频文字稿。不要管理主题库，不要假装已经改动任何主题。',
+  '只看本次输入提供的标题、作者、全库已有分类、用户以往的归类偏好和视频文字稿。不要管理分类库，不要假装已经改动任何分类。',
   '',
   '输出必须是下面三种之一（只输出 JSON）：',
-  '{"kind":"existing","theme":"<已有主题名称之一>"}',
-  '{"kind":"new","name":"<简短的主题分类词>"}',
+  '{"kind":"existing","category":"<已有分类名称之一>"}',
+  '{"kind":"new","name":"<简短的分类词>"}',
   '{"kind":"none"}',
   '',
   '规则：',
-  '1. 优先使用真正合适的已有主题；只是勉强相关就不要硬套。已有主题列表为空时不要输出 existing。',
+  '1. 优先使用真正合适的已有分类；只是勉强相关就不要硬套。已有分类列表为空时不要输出 existing。',
   '2. new 的 name 必须是简短的分类短语（不超过 24 个字）：不是一句话摘要，不带 # 或话题符号，不带引号，不做情绪判断。',
-  '3. 若新名字与某个已有主题相同（忽略大小写、空白、引号与 # 的差异），输出 existing。',
+  '3. 若新名字与某个已有分类相同（忽略大小写、空白、引号与 # 的差异），输出 existing。',
   '4. 没有可靠建议，或无法按上述格式回答时，输出 {"kind":"none"}。',
   '5. 不要输出置信度、理由、分数或额外字段。',
   '',
@@ -108,7 +108,7 @@ export const SUGGESTION_SYSTEM_PROMPT = [
 ].join('\n')
 
 // ---------------------------------------------------------------------------
-// Theme-name normalization / validation
+// Category-name normalization / validation
 // ---------------------------------------------------------------------------
 
 const WRAPPING_QUOTES = new Set([
@@ -134,13 +134,13 @@ function isWrappingQuote(char: string | undefined): boolean {
 }
 
 /**
- * Normalize a theme name for same-creator duplicate checks and for a proposed
+ * Normalize a category name for same-creator duplicate checks and for a proposed
  * new name: NFKC, collapse whitespace, strip surrounding quotes, strip leading
  * `#`/`话题` markers (and a matching trailing `#` only when a leading `#` was
  * stripped, so names like "C#" survive), trim. Case is preserved in the
  * returned display string; duplicate checks compare case-insensitively.
  */
-export function normalizeThemeName(name: string): string {
+export function normalizeCategoryName(name: string): string {
   if (typeof name !== 'string') return ''
   let s = name.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '')
   s = s.replace(/\s+/g, ' ').trim()
@@ -164,10 +164,10 @@ export function normalizeThemeName(name: string): string {
   return s
 }
 
-/** Validate an already-normalized proposed new-theme name. */
-function isValidNewThemeName(name: string): boolean {
+/** Validate an already-normalized proposed new-category name. */
+function isValidNewCategoryName(name: string): boolean {
   if (typeof name !== 'string' || name.length === 0) return false
-  const normalized = normalizeThemeName(name)
+  const normalized = normalizeCategoryName(name)
   if (normalized.length === 0 || normalized !== name) return false
   if (Array.from(normalized).length > MAX_NEW_THEME_NAME_CHARS) return false
   if (/[。！？!?]/.test(normalized)) return false
@@ -179,20 +179,20 @@ function isValidNewThemeName(name: string): boolean {
   return true
 }
 
-function themeKey(name: string): string {
-  return normalizeThemeName(name).toLowerCase()
+function categoryKey(name: string): string {
+  return normalizeCategoryName(name).toLowerCase()
 }
 
-function findExistingTheme(
-  themes: SuggestionThemeRef[],
+function findExistingCategory(
+  categories: SuggestionCategoryRef[],
   name: string,
-): SuggestionThemeRef | undefined {
-  const normalized = normalizeThemeName(name)
+): SuggestionCategoryRef | undefined {
+  const normalized = normalizeCategoryName(name)
   if (!normalized) return undefined
-  const exact = themes.find((theme) => normalizeThemeName(theme.name) === normalized)
+  const exact = categories.find((category) => normalizeCategoryName(category.name) === normalized)
   if (exact) return exact
   const key = normalized.toLowerCase()
-  return themes.find((theme) => themeKey(theme.name) === key)
+  return categories.find((category) => categoryKey(category.name) === key)
 }
 
 // ---------------------------------------------------------------------------
@@ -241,18 +241,18 @@ function displayField(value: string | undefined, fallback: string): string {
 
 function buildUserMessage(input: SuggestionInput, slice: TranscriptSlice): string {
   const lines: string[] = []
-  lines.push('请按程序约定，为下面这一条视频至多提出一个主题。')
+  lines.push('请按程序约定，为下面这一条视频至多提出一个分类。')
   lines.push('')
   lines.push(`标题：${displayField(input.title, '（未提供）')}`)
   lines.push(`作者：${displayField(input.authorName, '（未提供）')}`)
   lines.push('')
-  lines.push('该博主已有主题（只有这些名称可以用于 existing）：')
-  const themes = Array.isArray(input.existingThemes) ? input.existingThemes : []
-  if (themes.length === 0) {
-    lines.push('（该博主暂无已有主题）')
+  lines.push('全库已有分类（只有这些名称可以用于 existing）：')
+  const categories = Array.isArray(input.existingCategories) ? input.existingCategories : []
+  if (categories.length === 0) {
+    lines.push('（全库暂无已有分类）')
   } else {
-    for (const theme of themes) {
-      lines.push(`- id=${String(theme.id)}；name=${displayField(theme.name, '')}`)
+    for (const category of categories) {
+      lines.push(`- id=${String(category.id)}；name=${displayField(category.name, '')}`)
     }
   }
   const examples = (Array.isArray(input.preferenceExamples) ? input.preferenceExamples : [])
@@ -260,7 +260,7 @@ function buildUserMessage(input: SuggestionInput, slice: TranscriptSlice): strin
     .filter((example) => example.length > 0)
   if (examples.length > 0) {
     lines.push('')
-    lines.push('用户此前为这位博主选过的主题（仅作偏好参考，不要硬套）：')
+    lines.push('用户此前选过的分类（仅作偏好参考，不要硬套）：')
     for (const example of examples) lines.push(`- ${example}`)
   }
   lines.push('')
@@ -355,9 +355,9 @@ function findDirectiveObject(text: string): Record<string, unknown> | null {
 
 /**
  * Parse and normalize the model's raw text into a candidate. Invalid, empty,
- * unknown-kind or non-conforming output ⇒ `{ kind: 'none' }`. No input themes
- * are known here, so an `existing` answer keeps its normalized `themeName`
- * only; `generateThemeSuggestion` resolves ids and collisions afterwards.
+ * unknown-kind or non-conforming output ⇒ `{ kind: 'none' }`. No input categories
+ * are known here, so an `existing` answer keeps its normalized `categoryName`
+ * only; `generateCategorySuggestion` resolves ids and collisions afterwards.
  */
 export function parseSuggestionOutput(text: string): SuggestionCandidate {
   if (typeof text !== 'string' || text.trim() === '') return { kind: 'none' }
@@ -375,13 +375,13 @@ export function parseSuggestionOutput(text: string): SuggestionCandidate {
   const obj = findDirectiveObject(text)
   if (!obj) return { kind: 'none' }
   if (obj.kind === 'existing') {
-    const themeName = typeof obj.theme === 'string' ? normalizeThemeName(obj.theme) : ''
-    if (!themeName) return { kind: 'none' }
-    return { kind: 'existing', themeName }
+    const categoryName = typeof obj.category === 'string' ? normalizeCategoryName(obj.category) : ''
+    if (!categoryName) return { kind: 'none' }
+    return { kind: 'existing', categoryName }
   }
   if (obj.kind === 'new') {
-    const name = typeof obj.name === 'string' ? normalizeThemeName(obj.name) : ''
-    if (!isValidNewThemeName(name)) return { kind: 'none' }
+    const name = typeof obj.name === 'string' ? normalizeCategoryName(obj.name) : ''
+    if (!isValidNewCategoryName(name)) return { kind: 'none' }
     return { kind: 'new', name }
   }
   if (obj.kind === 'none') return { kind: 'none' }
@@ -390,23 +390,23 @@ export function parseSuggestionOutput(text: string): SuggestionCandidate {
 
 function resolveCandidate(
   candidate: SuggestionCandidate,
-  existingThemes: SuggestionThemeRef[],
+  existingCategories: SuggestionCategoryRef[],
 ): SuggestionCandidate {
-  const themes = Array.isArray(existingThemes) ? existingThemes : []
+  const categories = Array.isArray(existingCategories) ? existingCategories : []
   if (candidate.kind === 'existing') {
-    const match = findExistingTheme(themes, candidate.themeName ?? '')
-    if (match) return { kind: 'existing', themeId: match.id, themeName: match.name }
-    // An "existing" answer that names no existing theme is treated as a new
-    // theme proposal when the name is a valid classification phrase.
-    const name = normalizeThemeName(candidate.themeName ?? '')
-    if (isValidNewThemeName(name)) return { kind: 'new', name }
+    const match = findExistingCategory(categories, candidate.categoryName ?? '')
+    if (match) return { kind: 'existing', categoryId: match.id, categoryName: match.name }
+    // An "existing" answer that names no existing category is treated as a new
+    // category proposal when the name is a valid classification phrase.
+    const name = normalizeCategoryName(candidate.categoryName ?? '')
+    if (isValidNewCategoryName(name)) return { kind: 'new', name }
     return { kind: 'none' }
   }
   if (candidate.kind === 'new') {
-    const name = normalizeThemeName(candidate.name ?? '')
-    if (!isValidNewThemeName(name)) return { kind: 'none' }
-    const match = findExistingTheme(themes, name)
-    if (match) return { kind: 'existing', themeId: match.id, themeName: match.name }
+    const name = normalizeCategoryName(candidate.name ?? '')
+    if (!isValidNewCategoryName(name)) return { kind: 'none' }
+    const match = findExistingCategory(categories, name)
+    if (match) return { kind: 'existing', categoryId: match.id, categoryName: match.name }
     return { kind: 'new', name }
   }
   return { kind: 'none' }
@@ -462,7 +462,7 @@ function technicalFromError(error: unknown): string {
   return 'model stream failed'
 }
 
-type SuggestionBase = Omit<ThemeSuggestion, 'status' | 'candidate' | 'error'>
+type SuggestionBase = Omit<CategorySuggestion, 'status' | 'candidate' | 'error'>
 
 function createBase(input: SuggestionInput, transcriptTruncated: boolean): SuggestionBase {
   const provider = input.model.provider
@@ -484,7 +484,7 @@ function createBase(input: SuggestionInput, transcriptTruncated: boolean): Sugge
   return base
 }
 
-function modelFailure(base: SuggestionBase, technical: string): ThemeSuggestion {
+function modelFailure(base: SuggestionBase, technical: string): CategorySuggestion {
   const failure: Failure = {
     category: 'model-unavailable',
     message: FAILURE_MESSAGE,
@@ -506,11 +506,11 @@ function modelFailure(base: SuggestionBase, technical: string): ThemeSuggestion 
  * `status: 'failed'` (model error; retryable Failure in `error`). Only caller
  * cancellation via `signal` rejects, with an `AbortError`.
  */
-export async function generateThemeSuggestion(
+export async function generateCategorySuggestion(
   llm: SuggestionLlm,
   input: SuggestionInput,
   signal?: AbortSignal,
-): Promise<ThemeSuggestion> {
+): Promise<CategorySuggestion> {
   if (signal?.aborted) throw createAbortError()
 
   const slice = sliceTranscript(input.transcriptText, input.maxTranscriptChars)
@@ -573,7 +573,7 @@ export async function generateThemeSuggestion(
   }
 
   const parsed = parseSuggestionOutput(text)
-  const resolved = resolveCandidate(parsed, input.existingThemes)
+  const resolved = resolveCandidate(parsed, input.existingCategories)
   if (resolved.kind === 'existing' || resolved.kind === 'new') {
     return { ...base, status: 'ready', candidate: resolved }
   }

@@ -40,15 +40,20 @@ export interface CollectionApi {
   previewImport(text: string, signal?: AbortSignal): Promise<CollectionResult<'previewImport'>>
   confirmImport(req: CollectionPayload<'confirmImport'>, signal?: AbortSignal): Promise<CollectionResult<'confirmImport'>>
   updateEntry(req: CollectionPayload<'updateEntry'>, signal?: AbortSignal): Promise<CollectionResult<'updateEntry'>>
-  createTheme(req: CollectionPayload<'createTheme'>, signal?: AbortSignal): Promise<CollectionResult<'createTheme'>>
-  renameTheme(req: CollectionPayload<'renameTheme'>, signal?: AbortSignal): Promise<CollectionResult<'renameTheme'>>
-  reorderThemes(req: CollectionPayload<'reorderThemes'>, signal?: AbortSignal): Promise<CollectionResult<'reorderThemes'>>
-  deleteTheme(req: CollectionPayload<'deleteTheme'>, signal?: AbortSignal): Promise<CollectionResult<'deleteTheme'>>
+  createCategory(req: CollectionPayload<'createCategory'>, signal?: AbortSignal): Promise<CollectionResult<'createCategory'>>
+  renameCategory(req: CollectionPayload<'renameCategory'>, signal?: AbortSignal): Promise<CollectionResult<'renameCategory'>>
+  reorderCategories(req: CollectionPayload<'reorderCategories'>, signal?: AbortSignal): Promise<CollectionResult<'reorderCategories'>>
+  deleteCategory(req: CollectionPayload<'deleteCategory'>, signal?: AbortSignal): Promise<CollectionResult<'deleteCategory'>>
+  mergeCategories(req: CollectionPayload<'mergeCategories'>, signal?: AbortSignal): Promise<CollectionResult<'mergeCategories'>>
   reorderCreators(req: CollectionPayload<'reorderCreators'>, signal?: AbortSignal): Promise<CollectionResult<'reorderCreators'>>
   adoptSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'adoptSuggestion'>>
   dismissSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'dismissSuggestion'>>
   regenerateSuggestion(id: string, signal?: AbortSignal): Promise<CollectionResult<'regenerateSuggestion'>>
   regeneratePresentation(id: string, signal?: AbortSignal): Promise<CollectionResult<'regeneratePresentation'>>
+  removeEntryTag(entryId: string, tagId: string, signal?: AbortSignal): Promise<CollectionResult<'removeEntryTag'>>
+  restoreEntryTag(entryId: string, tagId: string, signal?: AbortSignal): Promise<CollectionResult<'restoreEntryTag'>>
+  regenerateEntryTags(id: string, signal?: AbortSignal): Promise<CollectionResult<'regenerateEntryTags'>>
+  dismissMigration(dismissed?: boolean, signal?: AbortSignal): Promise<CollectionResult<'dismissMigration'>>
   refreshEntry(req: CollectionPayload<'refreshEntry'>, signal?: AbortSignal): Promise<CollectionResult<'refreshEntry'>>
   deleteEntry(id: string, signal?: AbortSignal): Promise<CollectionResult<'deleteEntry'>>
   retryTaskStep(req: CollectionPayload<'retryTaskStep'>, signal?: AbortSignal): Promise<CollectionResult<'retryTaskStep'>>
@@ -120,6 +125,7 @@ function defaultHealth(): HealthSnapshot {
 function defaultSettings(): Settings {
   return {
     autoSuggest: false,
+    autoTag: true,
     autoPresentation: true,
     suggestionModel: { mode: 'follow-default' },
     transcription: { providers: [] },
@@ -136,15 +142,19 @@ function normalizeSnapshot(raw: LibrarySnapshot): LibrarySnapshot {
     generatedAt: typeof v.generatedAt === 'string' ? v.generatedAt : '',
     entries: Array.isArray(v.entries) ? v.entries : [],
     creators: Array.isArray(v.creators) ? v.creators : [],
-    themes: Array.isArray(v.themes) ? v.themes : [],
+    categories: Array.isArray(v.categories) ? v.categories : [],
+    tags: Array.isArray(v.tags) ? v.tags : [],
     tasks: Array.isArray(v.tasks) ? v.tasks : [],
     conversations: Array.isArray(v.conversations) ? v.conversations : [],
     counts: {
       all: v.counts?.all ?? 0,
-      unsorted: v.counts?.unsorted ?? 0,
+      uncategorized: v.counts?.uncategorized ?? 0,
       byChannel: v.counts?.byChannel ?? {},
       byCreator: v.counts?.byCreator ?? {},
-      byTheme: v.counts?.byTheme ?? {},
+      byCategory: v.counts?.byCategory ?? {},
+      byTag: v.counts?.byTag ?? {},
+      tagged: v.counts?.tagged ?? 0,
+      tagAssignments: v.counts?.tagAssignments ?? 0,
       ready: v.counts?.ready ?? 0,
       processing: v.counts?.processing ?? 0,
       incomplete: v.counts?.incomplete ?? 0,
@@ -229,18 +239,21 @@ export function createApi(connection: ClientConnectionLike, lifetimeSignal: Abor
     async updateEntry(req, signal) {
       return call('updateEntry', req, signal)
     },
-    async createTheme(req, signal) {
-      return call('createTheme', req, signal)
+    async createCategory(req, signal) {
+      return call('createCategory', req, signal)
     },
-    async renameTheme(req, signal) {
-      return call('renameTheme', req, signal)
+    async renameCategory(req, signal) {
+      return call('renameCategory', req, signal)
     },
-    async reorderThemes(req, signal) {
-      const value = await call('reorderThemes', req, signal)
-      return { themes: Array.isArray(value?.themes) ? value.themes : [] }
+    async reorderCategories(req, signal) {
+      const value = await call('reorderCategories', req, signal)
+      return { categories: Array.isArray(value?.categories) ? value.categories : [] }
     },
-    async deleteTheme(req, signal) {
-      return call('deleteTheme', req, signal)
+    async deleteCategory(req, signal) {
+      return call('deleteCategory', req, signal)
+    },
+    async mergeCategories(req, signal) {
+      return call('mergeCategories', req, signal)
     },
     async reorderCreators(req, signal) {
       const value = await call('reorderCreators', req, signal)
@@ -257,6 +270,18 @@ export function createApi(connection: ClientConnectionLike, lifetimeSignal: Abor
     },
     async regeneratePresentation(id, signal) {
       return call('regeneratePresentation', { id }, signal)
+    },
+    async removeEntryTag(entryId, tagId, signal) {
+      return call('removeEntryTag', { entryId, tagId }, signal)
+    },
+    async restoreEntryTag(entryId, tagId, signal) {
+      return call('restoreEntryTag', { entryId, tagId }, signal)
+    },
+    async regenerateEntryTags(id, signal) {
+      return call('regenerateEntryTags', { id }, signal)
+    },
+    async dismissMigration(dismissed = true, signal) {
+      return call('dismissMigration', { dismissed }, signal)
     },
     async refreshEntry(req, signal) {
       return call('refreshEntry', req, signal)

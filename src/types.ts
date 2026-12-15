@@ -11,7 +11,7 @@ export const PLUGIN_ID = 'skillre-media-collection-board'
 export const PANEL_ID = 'media-collection-board'
 export const ENDPOINT = 'media-collection'
 export const ROUTE_PATH = `/api/${ENDPOINT}`
-export const LIBRARY_SCHEMA_VERSION = 1
+export const LIBRARY_SCHEMA_VERSION = 2
 /** Every credential reference this plugin owns starts with this valid POSIX prefix. */
 export const CREDENTIAL_PREFIX = 'MEDIA_COLLECTION_BOARD_'
 /** Pre-fix prefix. The ':' can never be part of a DSH CredentialRef. */
@@ -57,7 +57,7 @@ export type TranscriptState = 'queued' | 'running' | 'ready' | 'unavailable' | '
 export type CommentsState = 'queued' | 'running' | 'ready' | 'empty' | 'unsupported' | 'unconfigured' | 'failed'
 export type EntryInfoState = 'saved' | 'ready' | 'failed'
 export type TaskState = 'queued' | 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled'
-export type TaskStepKey = 'fetch-info' | 'media' | 'transcribe' | 'comments' | 'suggest'
+export type TaskStepKey = 'fetch-info' | 'media' | 'transcribe' | 'comments' | 'suggest' | 'tags'
 export type TaskStepState = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'unavailable' | 'cancelled'
 
 /** Unified error categories from the design (section 9.2). */
@@ -119,13 +119,82 @@ export interface Creator {
   updatedAt: string
 }
 
-export interface Theme {
+export interface Category {
   id: string
-  creatorId: string
   name: string
   order: number
   createdAt: string
   updatedAt: string
+}
+
+export interface Tag {
+  id: string
+  name: string
+  /** Display name lower-cased with all whitespace removed; global unique key. */
+  key: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type TagOriginKind = 'caption' | 'ai'
+
+export interface TagOrigin {
+  kind: TagOriginKind
+  /** Original hashtag token or the model's display name. */
+  rawText?: string
+  /** Fingerprint of the caption (caption origin) or transcript version marker. */
+  contentFingerprint?: string
+  transcriptId?: string
+  transcriptVersion?: number
+  evidence?: string
+  provider?: string
+  model?: string
+  modelLabel?: string
+  reasoningEffort?: string
+  generatedAt?: string
+  truncated?: boolean
+}
+
+export interface EntryTagBinding {
+  tagId: string
+  origins: TagOrigin[]
+  firstAddedAt: string
+  updatedAt: string
+}
+
+/** A tag the user removed from this entry; kept out of current bindings and stats. */
+export interface RemovedTag {
+  tagId: string
+  origins: TagOrigin[]
+  removedAt: string
+}
+
+export type TaggingStatus =
+  | 'waiting-transcript'
+  | 'blocked-transcript'
+  | 'queued'
+  | 'running'
+  | 'ready'
+  | 'empty'
+  | 'failed'
+  | 'stale'
+  | 'unavailable'
+
+export interface TaggingState {
+  status: TaggingStatus
+  reason?: 'disabled' | 'model-unavailable' | 'transcript-unavailable' | 'transcript-failed'
+  transcriptId?: string
+  transcriptVersion?: number
+  /** Number of valid tags the model returned for the latest run (even if later removed). */
+  generatedCount?: number
+  generatedAt?: string
+  provider?: string
+  model?: string
+  modelLabel?: string
+  reasoningEffort?: string
+  truncated?: boolean
+  error?: Failure
+  updatedAt?: string
 }
 
 export interface TranscriptParagraph {
@@ -179,15 +248,15 @@ export type SuggestionStatus = 'generating' | 'ready' | 'stale' | 'adopted' | 'd
 
 export interface SuggestionCandidate {
   kind: SuggestionKind
-  /** For `existing`: the theme name as it existed when suggested. */
-  themeName?: string
-  /** For `existing`: stable theme id when it still exists. */
-  themeId?: string
+  /** For `existing`: the category name as it existed when suggested. */
+  categoryName?: string
+  /** For `existing`: stable category id when it still exists. */
+  categoryId?: string
   /** For `new`: proposed name. */
   name?: string
 }
 
-export interface ThemeSuggestion {
+export interface CategorySuggestion {
   id: string
   entryId: string
   transcriptId: string
@@ -204,7 +273,7 @@ export interface ThemeSuggestion {
   error?: Failure
 }
 
-export type ThemeSource = 'unsorted' | 'adopted' | 'manual'
+export type CategorySource = 'uncategorized' | 'adopted' | 'manual'
 
 export type PresentationStatus = 'generating' | 'ready' | 'failed' | 'stale'
 
@@ -260,16 +329,20 @@ export interface Entry {
   publishedAt?: string
   collectedAt: string
   updatedAt: string
-  /** null means the system "待整理" node. */
-  themeId: string | null
-  themeSource: ThemeSource
+  /** null means the system "未归类" group. */
+  categoryId: string | null
+  categorySource: CategorySource
+  /** Current effective tag bindings; removed tags live in `removedTags`. */
+  tags?: EntryTagBinding[]
+  removedTags?: RemovedTag[]
+  tagState?: TaggingState
   starred: boolean
   note: string
   status: EntryStatus
   transcript?: TranscriptView
   /** Newest last. Older snapshots are kept untouched. */
   commentSnapshots: CommentSnapshot[]
-  suggestion?: ThemeSuggestion
+  suggestion?: CategorySuggestion
   /** Derived short title / summary. Never replaces `title`. */
   presentation?: EntryPresentation
   sourceStatus: 'saved' | 'resolved' | 'unavailable'
@@ -295,8 +368,10 @@ export interface EntrySummary {
   publishedAt?: string
   collectedAt: string
   updatedAt: string
-  themeId: string | null
-  themeSource: ThemeSource
+  categoryId: string | null
+  categorySource: CategorySource
+  tags: EntryTagSummary[]
+  tagState?: TaggingState
   starred: boolean
   hasNote: boolean
   noteLength: number
@@ -305,7 +380,7 @@ export interface EntrySummary {
   transcriptSource?: TranscriptSource
   transcriptProviderLabel?: string
   transcriptExcerpt?: string
-  suggestion?: ThemeSuggestion
+  suggestion?: CategorySuggestion
   presentation?: EntryPresentation
   latestCommentAt?: string
   commentCount?: number
@@ -315,10 +390,15 @@ export interface EntrySummary {
   lastRefreshAt?: string
 }
 
+export interface EntryTagSummary {
+  tagId: string
+  origins: TagOriginKind[]
+}
+
 export interface EntryDetail {
   entry: Entry
   creator?: Creator
-  theme?: Theme
+  category?: Category
   tasks: TaskRecord[]
   conversations: ConversationLink[]
 }
@@ -355,10 +435,15 @@ export type ConversationScope =
 
 /** The tree node that scopes "问这份收藏" — never the search/filter set. */
 export interface CollectionScope {
-  kind: 'all' | 'unsorted' | 'channel' | 'creator' | 'theme'
+  kind: 'all' | 'uncategorized' | 'channel' | 'creator' | 'category' | 'tag'
   platform?: string
   creatorId?: string
-  themeId?: string
+  categoryId?: string
+  /** For kind='tag': selected tags and how they combine. */
+  tagIds?: string[]
+  tagMatch?: 'any' | 'all'
+  /** For kind='tag': the underlying library scope (defaults to all). */
+  range?: CollectionScope
 }
 
 export interface ConversationLink {
@@ -404,6 +489,8 @@ export interface SuggestionModelSetting {
 
 export interface Settings {
   autoSuggest: boolean
+  /** Auto-generate AI content tags once a transcript is ready. */
+  autoTag: boolean
   /** Auto-extract a short headline + summary for long platform captions. */
   autoPresentation: boolean
   suggestionModel: SuggestionModelSetting
@@ -594,7 +681,7 @@ export interface EntryFilters {
 
 export type SortKey = 'collected-desc' | 'published-desc' | 'published-asc' | 'title-asc'
 
-export type SearchField = 'title' | 'summary' | 'creator' | 'theme' | 'transcript' | 'note' | 'comments'
+export type SearchField = 'title' | 'summary' | 'creator' | 'category' | 'tag' | 'transcript' | 'note' | 'comments'
 
 export interface SearchMatch {
   field: SearchField
@@ -627,13 +714,46 @@ export interface SearchResponse {
 
 export interface Counts {
   all: number
-  unsorted: number
+  uncategorized: number
   byChannel: Record<string, number>
   byCreator: Record<string, number>
-  byTheme: Record<string, number>
+  byCategory: Record<string, number>
+  byTag: Record<string, number>
+  /** Entries with at least one active tag in the whole library. */
+  tagged: number
+  /** Total active (entry × tag) bindings in the whole library. */
+  tagAssignments: number
   ready: number
   processing: number
   incomplete: number
+}
+
+export interface MigrationCategoryMember {
+  categoryId: string
+  oldCategoryId: string
+  name: string
+  creatorName?: string
+  entryCount: number
+}
+
+export interface MigrationDuplicateGroup {
+  baseName: string
+  members: MigrationCategoryMember[]
+  /** Set after the user explicitly merges the group. */
+  mergedInto?: string
+}
+
+/** One-time audit of the v1 → v2 migration, surfaced in the UI until dismissed. */
+export interface MigrationReport {
+  fromVersion: number
+  migratedAt: string
+  backupPath?: string
+  categoriesMigrated: number
+  oldUncategorizedCount: number
+  hashtagsExtracted: number
+  tagsCreated: number
+  duplicateGroups: MigrationDuplicateGroup[]
+  dismissed?: boolean
 }
 
 export interface LibrarySnapshot {
@@ -641,7 +761,8 @@ export interface LibrarySnapshot {
   generatedAt: string
   entries: EntrySummary[]
   creators: Creator[]
-  themes: Theme[]
+  categories: Category[]
+  tags: Tag[]
   tasks: TaskRecord[]
   conversations: ConversationLink[]
   counts: Counts
@@ -651,6 +772,7 @@ export interface LibrarySnapshot {
   models: ModelCatalogView
   maintenance: MaintenanceState
   dataDir: string
+  migration?: MigrationReport
 }
 
 // ---------------------------------------------------------------------------
@@ -675,28 +797,60 @@ export interface UpdateEntryRequest {
   patch: {
     note?: string
     starred?: boolean
-    themeId?: string | null
+    categoryId?: string | null
   }
 }
 
-export interface CreateThemeRequest {
-  creatorId: string
+export interface CreateCategoryRequest {
   name: string
 }
 
-export interface RenameThemeRequest {
+export interface RenameCategoryRequest {
   id: string
   name: string
 }
 
-export interface ReorderThemesRequest {
-  creatorId: string
+export interface ReorderCategoriesRequest {
   orderedIds: string[]
 }
 
-export interface DeleteThemeRequest {
+export interface DeleteCategoryRequest {
   id: string
-  moveTo: { kind: 'theme'; themeId: string } | { kind: 'unsorted' }
+  /** Required when the category still contains entries; optional when empty. */
+  moveTo?: { kind: 'category'; categoryId: string } | { kind: 'uncategorized' }
+}
+
+export interface MergeCategoriesRequest {
+  sourceId: string
+  targetId: string
+}
+
+export interface MergeCategoriesResponse {
+  targetCategory: Category
+  movedEntryIds: string[]
+  removedCategoryId: string
+}
+
+export interface RemoveEntryTagRequest {
+  entryId: string
+  tagId: string
+}
+
+export interface RestoreEntryTagRequest {
+  entryId: string
+  tagId: string
+}
+
+export interface RegenerateEntryTagsRequest {
+  id: string
+}
+
+export interface UpdateEntryTagsResponse {
+  entry: EntrySummary
+}
+
+export interface DismissMigrationRequest {
+  dismissed?: boolean
 }
 
 export interface ReorderCreatorsRequest {
@@ -710,8 +864,8 @@ export interface AdoptSuggestionRequest {
 
 export interface AdoptSuggestionResponse {
   entry: EntrySummary
-  createdTheme?: Theme
-  previousThemeId: string | null
+  createdCategory?: Category
+  previousCategoryId: string | null
 }
 
 export interface DismissSuggestionRequest {
@@ -724,7 +878,7 @@ export interface RegenerateSuggestionRequest {
 
 export interface RefreshEntryRequest {
   id: string
-  parts?: ('info' | 'transcript' | 'comments' | 'suggest')[]
+  parts?: ('info' | 'transcript' | 'comments' | 'suggest' | 'tags')[]
 }
 
 export interface RefreshEntryResponse {
@@ -748,6 +902,7 @@ export interface CancelTaskRequest {
 export interface UpdateSettingsRequest {
   patch: {
     autoSuggest?: boolean
+    autoTag?: boolean
     autoPresentation?: boolean
     suggestionModel?: SuggestionModelSetting
     transcription?: { providers: TranscriptionProviderConfig[] }
@@ -801,10 +956,13 @@ export interface RefreshHealthRequest {
 // ---------------------------------------------------------------------------
 
 export interface LibraryScope {
-  kind: 'all' | 'unsorted' | 'channel' | 'creator' | 'theme'
+  kind: 'all' | 'uncategorized' | 'channel' | 'creator' | 'category' | 'tag'
   platform?: string
   creatorId?: string
-  themeId?: string
+  categoryId?: string
+  tagIds?: string[]
+  tagMatch?: 'any' | 'all'
+  range?: CollectionScope
 }
 
 export interface UiFilters extends EntryFilters {

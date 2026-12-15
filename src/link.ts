@@ -163,11 +163,11 @@ export function platformLabel(platform: PlatformId): string {
 }
 
 /**
- * Normalize a creator-scoped theme name: trim, collapse spaces, remove topic
- * marks and quotes. Two names with the same normalized form are the same theme
+ * Normalize a creator-scoped category name: trim, collapse spaces, remove topic
+ * marks and quotes. Two names with the same normalized form are the same category
  * under one creator.
  */
-export function normalizeThemeName(name: string): string {
+export function normalizeCategoryName(name: string): string {
   return name
     .trim()
     .replace(/^#+/, '')

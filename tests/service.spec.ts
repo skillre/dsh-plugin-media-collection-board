@@ -29,13 +29,18 @@ interface PresentationCallLog {
   suggestion: string[]
 }
 
-/** Route presentation and theme-suggestion prompts to different scripted answers. */
+/** Route presentation and category-suggestion prompts to different scripted answers. */
 function routedPresentationLlm(answers: Array<string | Error>, log?: PresentationCallLog): SuggestionLlm {
   let index = 0
   return {
     async *stream(options: SuggestionGenerateOptions): AsyncIterable<unknown> {
       const system = options.system ?? ''
       const prompt = options.messages[0]?.content[0]?.text ?? ''
+      if (system.includes('内容标签')) {
+        yield { type: 'text-delta', index: 0, text: '{"tags":[]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
       if (system.includes('短标题和摘要')) {
         log?.presentation.push(prompt)
         const answer = answers[Math.min(index, answers.length - 1)]
@@ -77,7 +82,7 @@ describe('import → transcript → suggestion', () => {
     const { entryId, taskId } = await importOne(e, VIDEO_URL, '为什么收藏：因为讲得清楚')
     // Entry exists immediately, before the background work finishes.
     expect(e.service.data.entries).toHaveLength(1)
-    expect(e.service.data.entries[0]).toMatchObject({ id: entryId, themeId: null, themeSource: 'unsorted', status: { transcript: 'queued' } })
+    expect(e.service.data.entries[0]).toMatchObject({ id: entryId, categoryId: null, categorySource: 'uncategorized', status: { transcript: 'queued' } })
     expect(e.service.data.entries[0]!.note).toBe('为什么收藏：因为讲得清楚')
 
     await waitFor(e)
@@ -89,6 +94,7 @@ describe('import → transcript → suggestion', () => {
       'fetch-info': 'done',
       media: 'done',
       transcribe: 'done',
+      tags: 'done',
       comments: 'unavailable',
       suggest: 'done',
     })
@@ -103,9 +109,9 @@ describe('import → transcript → suggestion', () => {
     expect(entry.transcript?.paragraphs.every((p) => p.startSeconds === undefined)).toBe(true)
     expect(entry.suggestion?.status).toBe('ready')
     expect(entry.suggestion?.candidate).toEqual({ kind: 'new', name: '内容方法' })
-    // Suggestion is only a proposal: no theme created or assigned yet.
-    expect(entry.themeId).toBeNull()
-    expect(data.themes).toHaveLength(0)
+    // Suggestion is only a proposal: no category created or assigned yet.
+    expect(entry.categoryId).toBeNull()
+    expect(data.categories).toHaveLength(0)
 
     // Temporary media is gone after the task.
     expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
@@ -156,44 +162,44 @@ describe('import → transcript → suggestion', () => {
     expect(candidate.canSaveOnly).toBe(true)
   })
 
-  it('adopting a new-theme suggestion creates the theme and moves the entry; then re-suggest is blocked', async () => {
+  it('adopting a new-category suggestion creates the category and moves the entry; then re-suggest is blocked', async () => {
     const e = await env()
     const { entryId } = await importOne(e)
     await waitFor(e)
     const suggestion = e.service.data.entries[0]!.suggestion!
     const adopted = await e.service.adoptSuggestion({ id: suggestion.id })
-    expect(adopted.createdTheme?.name).toBe('内容方法')
-    expect(adopted.previousThemeId).toBeNull()
-    expect(adopted.entry.themeId).toBe(adopted.createdTheme?.id)
-    expect(adopted.entry.themeSource).toBe('adopted')
+    expect(adopted.createdCategory?.name).toBe('内容方法')
+    expect(adopted.previousCategoryId).toBeNull()
+    expect(adopted.entry.categoryId).toBe(adopted.createdCategory?.id)
+    expect(adopted.entry.categorySource).toBe('adopted')
     expect(adopted.entry.suggestion?.status).toBe('adopted')
-    expect(e.service.data.themes).toHaveLength(1)
+    expect(e.service.data.categories).toHaveLength(1)
     await expect(e.service.regenerateSuggestion({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
     // Adopted suggestion is not replaced by a later refresh.
     const task = await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.themeId).toBe(adopted.createdTheme?.id)
+    expect(e.service.data.entries[0]!.categoryId).toBe(adopted.createdCategory?.id)
     expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
     expect(e.service.data.tasks.find((t) => t.id === task.taskId)?.state).toBe('succeeded')
   })
 
-  it('reuses an existing theme when the suggestion names one the creator already has', async () => {
-    const e = await env({ runtime: { llm: { async *stream() { yield { type: 'text-delta', index: 0, text: '{"kind":"existing","theme":"商业观察"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } } } })
+  it('reuses an existing category when the suggestion names one the creator already has', async () => {
+    const e = await env({ runtime: { llm: { async *stream(options) { if ((options.system ?? '').includes('内容标签')) { yield { type: 'text-delta', index: 0, text: '{"tags":[]}' }; yield { type: 'finish', reason: { kind: 'stop' } }; return } yield { type: 'text-delta', index: 0, text: '{"kind":"existing","category":"商业观察"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } } } })
     const { entryId } = await importOne(e)
     await waitFor(e)
-    // The first suggestion names an unknown "existing" theme → treated as a new name.
+    // The first suggestion names an unknown "existing" category → treated as a new name.
     expect(e.service.data.entries[0]!.suggestion?.candidate).toEqual({ kind: 'new', name: '商业观察' })
     const adopted = await e.service.adoptSuggestion({ id: e.service.data.entries[0]!.suggestion!.id })
-    expect(adopted.createdTheme?.name).toBe('商业观察')
-    // Reset the entry to unclassified and regenerate: the same name now resolves to the existing theme.
-    await e.service.updateEntry({ id: entryId, patch: { themeId: null } })
+    expect(adopted.createdCategory?.name).toBe('商业观察')
+    // Reset the entry to unclassified and regenerate: the same name now resolves to the existing category.
+    await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
     await e.service.regenerateSuggestion({ id: entryId })
     await waitFor(e)
     const suggestion = e.service.data.entries[0]!.suggestion!
-    expect(suggestion.candidate).toMatchObject({ kind: 'existing', themeName: '商业观察', themeId: adopted.createdTheme?.id })
+    expect(suggestion.candidate).toMatchObject({ kind: 'existing', categoryName: '商业观察', categoryId: adopted.createdCategory?.id })
     const again = await e.service.adoptSuggestion({ id: suggestion.id })
-    expect(again.createdTheme).toBeUndefined()
-    expect(e.service.data.themes).toHaveLength(1)
+    expect(again.createdCategory).toBeUndefined()
+    expect(e.service.data.categories).toHaveLength(1)
   })
 
   it('keeps a stale suggestion when the transcript changes, and does not auto-assign', async () => {
@@ -205,7 +211,7 @@ describe('import → transcript → suggestion', () => {
     await waitFor(e)
     const entry = e.service.data.entries[0]!
     expect(entry.transcript?.version).toBe(2)
-    expect(entry.themeId).toBeNull()
+    expect(entry.categoryId).toBeNull()
     // The refresh task only included media+transcribe; the suggestion was marked stale, not adopted.
     expect(entry.suggestion?.status).toBe('stale')
     expect(e.service.data.tasks.find((t) => t.id === refresh.taskId)?.state).toBe('succeeded')
@@ -221,15 +227,15 @@ describe('import → transcript → suggestion', () => {
     const { entryId } = await importOne(e)
     await waitFor(e)
     const entry = e.service.data.entries[0]!
-    const theme = await e.service.createTheme({ creatorId: entry.creatorId!, name: '我的主题' })
-    const updated = await e.service.updateEntry({ id: entryId, patch: { themeId: theme.id, starred: true, note: '我的笔记' } })
-    expect(updated.themeId).toBe(theme.id)
-    expect(updated.themeSource).toBe('manual')
+    const category = await e.service.createCategory({ name: '我的主题' })
+    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: category.id, starred: true, note: '我的笔记' } })
+    expect(updated.categoryId).toBe(category.id)
+    expect(updated.categorySource).toBe('manual')
     expect(updated.suggestion?.status).toBe('dismissed')
     // Refreshing the transcript must not move a manually-classified entry.
     await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.themeId).toBe(theme.id)
+    expect(e.service.data.entries[0]!.categoryId).toBe(category.id)
     expect(e.service.data.entries[0]!.note).toBe('我的笔记')
     expect(e.service.data.entries[0]!.starred).toBe(true)
   })
@@ -277,20 +283,20 @@ describe('dedupe, persistence and deletion', () => {
     expect(entry.canonicalKey).toBe('video:douyin:7000000000000000001')
   })
 
-  it('persists notes, stars and themes across store reopen', async () => {
+  it('persists notes, stars and categories across store reopen', async () => {
     const e = await env()
     const { entryId } = await importOne(e, VIDEO_URL, 'initial')
     await waitFor(e)
     const entry = e.service.data.entries[0]!
-    const theme = await e.service.createTheme({ creatorId: entry.creatorId!, name: '商业观察' })
-    await e.service.updateEntry({ id: entryId, patch: { note: '持久化笔记', starred: true, themeId: theme.id } })
+    const category = await e.service.createCategory({ name: '商业观察' })
+    await e.service.updateEntry({ id: entryId, patch: { note: '持久化笔记', starred: true, categoryId: category.id } })
     // Re-open the same directory through a fresh LibraryStore.
     const { LibraryStore } = await import('../src/store.js')
     const store2 = await LibraryStore.open({ dataDir: e.dataDir })
     const data2 = store2.snapshot()
     expect(data2.entries[0]!.note).toBe('持久化笔记')
     expect(data2.entries[0]!.starred).toBe(true)
-    expect(data2.themes[0]!.name).toBe('商业观察')
+    expect(data2.categories[0]!.name).toBe('商业观察')
     await store2.close()
   })
 
@@ -309,45 +315,48 @@ describe('dedupe, persistence and deletion', () => {
   })
 })
 
-describe('themes', () => {
-  it('creates at most one same-name theme per creator, renames in place, reorders and merges', async () => {
+describe('categories', () => {
+  it('creates at most one same-name global category, reorders, rejects rename collisions and supports explicit merging', async () => {
     const e = await env()
     const { entryId } = await importOne(e)
     await waitFor(e)
-    const creatorId = e.service.data.entries[0]!.creatorId!
-    const a = await e.service.createTheme({ creatorId, name: '商业观察' })
-    const again = await e.service.createTheme({ creatorId, name: ' #商业观察 ' })
+    const a = await e.service.createCategory({ name: '商业观察' })
+    const again = await e.service.createCategory({ name: ' #商业观察 ' })
     expect(again.id).toBe(a.id)
-    const b = await e.service.createTheme({ creatorId, name: '内容方法' })
-    await e.service.updateEntry({ id: entryId, patch: { themeId: a.id } })
-    const reordered = await e.service.reorderThemes({ creatorId, orderedIds: [b.id, a.id] })
+    const b = await e.service.createCategory({ name: '内容方法' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryId: a.id } })
+    const reordered = await e.service.reorderCategories({ orderedIds: [b.id, a.id] })
     expect(reordered.map((t) => t.id)).toEqual([b.id, a.id])
-    const renamed = await e.service.renameTheme({ id: a.id, name: '内容方法' })
-    expect(renamed.id).toBe(b.id) // same creator + same name merges
-    expect(e.service.data.entries[0]!.themeId).toBe(b.id)
-    expect(e.service.data.themes).toHaveLength(1)
+    await expect(e.service.renameCategory({ id: a.id, name: '内容方法' })).rejects.toBeInstanceOf(ServiceError)
+    const merged = await e.service.mergeCategories({ sourceId: a.id, targetId: b.id })
+    expect(merged.removedCategoryId).toBe(a.id)
+    expect(e.service.data.entries[0]!.categoryId).toBe(b.id)
+    expect(e.service.data.categories).toHaveLength(1)
   })
 
-  it('deleting a theme never deletes entries: unsorted or moved to another theme', async () => {
+  it('deleting a category never deletes entries; uncategorized is an explicit manual decision', async () => {
     const e = await env()
     const { entryId } = await importOne(e)
     await waitFor(e)
-    const creatorId = e.service.data.entries[0]!.creatorId!
-    const a = await e.service.createTheme({ creatorId, name: 'A' })
-    const b = await e.service.createTheme({ creatorId, name: 'B' })
-    await e.service.updateEntry({ id: entryId, patch: { themeId: a.id } })
-    const moved = await e.service.deleteTheme({ id: a.id, moveTo: { kind: 'theme', themeId: b.id } })
+    const a = await e.service.createCategory({ name: 'A' })
+    const b = await e.service.createCategory({ name: 'B' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryId: a.id } })
+    const moved = await e.service.deleteCategory({ id: a.id, moveTo: { kind: 'category', categoryId: b.id } })
     expect(moved.movedEntryIds).toEqual([entryId])
-    expect(e.service.data.entries[0]!.themeId).toBe(b.id)
+    expect(e.service.data.entries[0]!.categoryId).toBe(b.id)
     expect(e.service.data.entries).toHaveLength(1)
-    const unsorted = await e.service.deleteTheme({ id: b.id, moveTo: { kind: 'unsorted' } })
-    expect(unsorted.movedEntryIds).toEqual([entryId])
-    expect(e.service.data.entries[0]!.themeId).toBeNull()
-    expect(e.service.data.entries[0]!.themeSource).toBe('unsorted')
-    expect(e.service.data.themes).toHaveLength(0)
+    const toUnclassified = await e.service.deleteCategory({ id: b.id, moveTo: { kind: 'uncategorized' } })
+    expect(toUnclassified.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.categoryId).toBeNull()
+    expect(e.service.data.entries[0]!.categorySource).toBe('manual')
+    expect(e.service.data.categories).toHaveLength(0)
+    const empty = await e.service.createCategory({ name: '空分类' })
+    const removed = await e.service.deleteCategory({ id: empty.id })
+    expect(removed.movedEntryIds).toEqual([])
+    expect(e.service.data.categories).toHaveLength(0)
   })
 
-  it('refuses moving entries into another creator’s theme', async () => {
+  it('allows moving an entry into a category regardless of the creator namespace', async () => {
     let calls = 0
     const e = await env({
       runtime: {
@@ -365,11 +374,29 @@ describe('themes', () => {
     const entryA = e.service.data.entries.find((x) => x.id === a.createdIds[0])!
     const entryB = e.service.data.entries.find((x) => x.id === b.createdIds[0])!
     expect(entryA.creatorId).not.toBe(entryB.creatorId)
-    const themeB = await e.service.createTheme({ creatorId: entryB.creatorId!, name: 'B的主题' })
-    await expect(
-      e.service.deleteTheme({ id: (await e.service.createTheme({ creatorId: entryA.creatorId!, name: 'A的主题' })).id, moveTo: { kind: 'theme', themeId: themeB.id } }),
-    ).rejects.toBeInstanceOf(ServiceError)
-    await expect(e.service.updateEntry({ id: entryA.id, patch: { themeId: themeB.id } })).rejects.toBeInstanceOf(ServiceError)
+    const category = await e.service.createCategory({ name: '全局分类' })
+    const updated = await e.service.updateEntry({ id: entryA.id, patch: { categoryId: category.id } })
+    expect(updated.categoryId).toBe(category.id)
+    expect(e.service.data.entries.find((x) => x.id === entryB.id)!.categoryId).toBeNull()
+  })
+
+  it('treats an explicit move back to unclassified as final and requires an explicit regenerate for suggestions', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
+    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
+    expect(updated.categorySource).toBe('manual')
+    expect(updated.suggestion?.status).toBe('dismissed')
+    await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('dismissed')
+    expect(e.service.data.entries[0]!.categorySource).toBe('manual')
+    // Manual request is still allowed and only proposes; it never auto-applies.
+    await e.service.regenerateSuggestion({ id: entryId })
+    await waitFor(e)
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
+    expect(e.service.data.entries[0]!.categoryId).toBeNull()
   })
 })
 
@@ -609,11 +636,11 @@ describe('search, snapshot and conversations', () => {
     expect(transcriptHit.items).toHaveLength(1)
     expect(transcriptHit.items[0]!.matches[0]).toMatchObject({ field: 'transcript', paragraphIndex: 1 })
     expect(transcriptHit.items[0]!.matches[0]!.snippet).toContain('第二段文字')
-    expect(transcriptHit.items[0]!.path).toEqual(['抖音', '测试博主', '待整理'])
+    expect(transcriptHit.items[0]!.path).toEqual(['抖音', '测试博主', '未归类'])
 
     const noteHit = e.service.search({ query: '值得收藏', scope: { kind: 'all' } })
     expect(noteHit.items[0]!.matches.some((m) => m.field === 'note')).toBe(true)
-    const commentHit = e.service.search({ query: '独特线索', scope: { kind: 'unsorted' } })
+    const commentHit = e.service.search({ query: '独特线索', scope: { kind: 'uncategorized' } })
     expect(commentHit.items[0]!.matches[0]).toMatchObject({ field: 'comments', commentRank: 1 })
     const wrongScope = e.service.search({ query: '独特线索', scope: { kind: 'channel', platform: 'other' } })
     expect(wrongScope.total).toBe(0)
@@ -635,7 +662,7 @@ describe('search, snapshot and conversations', () => {
     const entryContext = await e.service.conversationContext({ entryId })
     expect(entryContext.title).toContain('测试视频')
     expect(entryContext.card).toContain('正在讨论')
-    expect(entryContext.card).toContain('待整理')
+    expect(entryContext.card).toContain('未归类')
     expect(entryContext.card).toContain('collection_read_entry')
     expect(entryContext.card).toContain('第三方')
     expect(entryContext.openingMessage).toContain('分析这条视频。')

@@ -13,8 +13,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { normalizeThemeName, platformLabel } from './link.js'
-import { latestSnapshot, pathForEntry } from './search.js'
+import { normalizeCategoryName, platformLabel } from './link.js'
+import { buildCounts, latestSnapshot, pathForEntry } from './search.js'
 import { activePresentation, displayHeadline } from './presentation.js'
 import type { CollectionService } from './service.js'
 import type {
@@ -65,12 +65,25 @@ const COMMENT_SAMPLE_NOTICE =
 const SCOPE_SCHEMA = {
   type: 'object',
   description:
-    '分类树节点范围。all=全部收藏；unsorted=待整理；channel 需 platform；creator 需 creatorId；theme 需 themeId（可带 creatorId）。这是树节点，不是搜索或筛选后的集合。',
+    '浏览或标签范围。all=全部收藏；uncategorized=未归类；channel 需 platform；creator 需 creatorId；category 需 categoryId；tag 需 tagIds（可带 tagMatch=any|all 与 range 作为底层范围）。这是范围选择，不是搜索或筛选后的集合。',
   properties: {
-    kind: { type: 'string', enum: ['all', 'unsorted', 'channel', 'creator', 'theme'] },
+    kind: { type: 'string', enum: ['all', 'uncategorized', 'channel', 'creator', 'category', 'tag'] },
     platform: { type: 'string' },
     creatorId: { type: 'string' },
-    themeId: { type: 'string' },
+    categoryId: { type: 'string' },
+    tagIds: { type: 'array', items: { type: 'string' } },
+    tagMatch: { type: 'string', enum: ['any', 'all'] },
+    range: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['all', 'uncategorized', 'channel', 'creator', 'category'] },
+        platform: { type: 'string' },
+        creatorId: { type: 'string' },
+        categoryId: { type: 'string' },
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
   },
   required: ['kind'],
   additionalProperties: false,
@@ -118,7 +131,7 @@ function jsonResult(value: unknown): ToolContentBlock[] {
 function entryMeta(service: CollectionService, entry: Entry): Record<string, unknown> {
   const data = service.data
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const theme = entry.themeId === null ? undefined : data.themes.find((t) => t.id === entry.themeId)
+  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
   const presentation = activePresentation(entry)
   return {
     entryId: entry.id,
@@ -132,8 +145,14 @@ function entryMeta(service: CollectionService, entry: Entry): Record<string, unk
     platformLabel: platformLabel(entry.platform),
     videoId: entry.videoId ?? null,
     creator: creator !== undefined ? { id: creator.id, name: creator.name } : entry.authorName !== undefined ? { id: null, name: entry.authorName } : null,
-    theme: theme !== undefined ? { id: theme.id, name: theme.name } : null,
-    themeSource: entry.themeSource,
+    category: category !== undefined ? { id: category.id, name: category.name } : null,
+    categorySource: entry.categorySource,
+    tags: (entry.tags ?? []).flatMap((binding) => {
+      const tag = data.tags.find((item) => item.id === binding.tagId)
+      return tag === undefined ? [] : [{ id: tag.id, name: tag.name, origins: [...new Set(binding.origins.map((origin) => origin.kind))] }]
+    }),
+    removedTagCount: (entry.removedTags ?? []).length,
+    tagState: entry.tagState ?? null,
     path: pathForEntry(data, entry),
     status: entry.status,
     starred: entry.starred,
@@ -173,23 +192,17 @@ function entryMeta(service: CollectionService, entry: Entry): Record<string, unk
   }
 }
 
-function countEntries(service: CollectionService): {
-  counts: { all: number; unsorted: number; ready: number; processing: number; incomplete: number }
-  channels: { platform: string; label: string; count: number; creators: { creatorId: string; name: string; count: number; themes: { themeId: string; name: string; count: number }[]; unsortedCount: number }[]; unsortedCount: number }[]
-} {
+function countEntries(service: CollectionService) {
   const data = service.data
-  const all = data.entries.length
-  const unsorted = data.entries.filter((e) => e.themeId === null).length
-  let ready = 0
-  let processing = 0
-  let incomplete = 0
-  for (const entry of data.entries) {
-    const t = entry.status.transcript
-    const c = entry.status.comments
-    if (t === 'queued' || t === 'running' || c === 'queued' || c === 'running') processing += 1
-    else if (entry.status.info === 'ready' && t === 'ready' && ['ready', 'empty', 'unsupported', 'unconfigured'].includes(c)) ready += 1
-    else incomplete += 1
-  }
+  const counts = buildCounts(data)
+  const categories = data.categories
+    .slice()
+    .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt))
+    .map((category) => ({ categoryId: category.id, name: category.name, count: counts.byCategory[category.id] ?? 0 }))
+  const tags = data.tags
+    .map((tag) => ({ tagId: tag.id, name: tag.name, count: counts.byTag[tag.id] ?? 0 }))
+    .filter((tag) => tag.count > 0)
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'))
   const platforms = [...new Set(data.entries.map((e) => e.platform))]
   const channels = platforms.map((platform) => {
     const entries = data.entries.filter((e) => e.platform === platform)
@@ -199,17 +212,10 @@ function countEntries(service: CollectionService): {
       .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt))
       .map((creator) => {
         const own = entries.filter((e) => e.creatorId === creator.id)
-        const themes = data.themes
-          .filter((t) => t.creatorId === creator.id)
-          .slice()
-          .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt))
-          .map((theme) => ({ themeId: theme.id, name: theme.name, count: own.filter((e) => e.themeId === theme.id).length }))
         return {
           creatorId: creator.id,
           name: creator.name,
           count: own.length,
-          themes,
-          unsortedCount: own.filter((e) => e.themeId === null).length,
         }
       })
     return {
@@ -217,10 +223,9 @@ function countEntries(service: CollectionService): {
       label: platformLabel(platform),
       count: entries.length,
       creators,
-      unsortedCount: entries.filter((e) => e.themeId === null).length,
     }
   })
-  return { counts: { all, unsorted, ready, processing, incomplete }, channels }
+  return { counts, categories, tags, channels }
 }
 
 function resultEntry(service: CollectionService, id: string): Entry | undefined {
@@ -230,13 +235,13 @@ function resultEntry(service: CollectionService, id: string): Entry | undefined 
 function summaryBrief(summary: EntrySummary, service: CollectionService): Record<string, unknown> {
   const data = service.data
   const creator = summary.creatorId === undefined ? undefined : data.creators.find((c) => c.id === summary.creatorId)
-  const theme = summary.themeId === null ? undefined : data.themes.find((t) => t.id === summary.themeId)
+  const category = summary.categoryId === null ? undefined : data.categories.find((t) => t.id === summary.categoryId)
   return {
     entryId: summary.id,
     title: summary.title ?? '待识别视频',
     url: summary.url,
     creator: creator?.name ?? summary.authorName ?? null,
-    theme: theme?.name ?? '待整理',
+    category: category?.name ?? '未归类',
     status: summary.status,
     alreadySaved: false,
   }
@@ -262,7 +267,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_tree',
       description:
-        '只读。列出收藏看板里的渠道、博主、主题与各节点条目数量，帮助先确定要找的分类。条目正文不在结果里，需要时再用 collection_search / collection_read_entry 按需读取。',
+        '只读。列出收藏看板里的全局分类、未归类、标签计数与渠道/博主数量，帮助先确定要找的范围。条目正文不在结果里，需要时再用 collection_search / collection_read_entry 按需读取。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: { schema: { type: 'object' }, render: (_args, value) => jsonResult(value) },
       isConcurrencySafe: () => true,
@@ -278,7 +283,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_search',
       description:
-        '只读。在收藏看板里按关键词搜索短标题、摘要、原始文案、博主、主题、文字稿、笔记与已采集的热门评论，返回条目 ID、短标题、分类路径、命中字段与上下文片段及状态。默认搜索全部收藏，可用 scope 限定为分类树节点；不会返回整库全文。',
+        '只读。在收藏看板里按关键词搜索短标题、摘要、原始文案、博主、分类、标签、文字稿、笔记与已采集的热门评论，返回条目 ID、短标题、分类路径、命中字段与上下文片段及状态。默认搜索全部收藏，可用 scope 限定为分类/未归类/标签等范围；不会返回整库全文。',
       parameters: {
         type: 'object',
         properties: {
@@ -298,7 +303,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
           const query = asString(args['query']).trim()
           if (query === '') return toolError('invalid-arguments', 'query 不能为空。')
           const scope = (args['scope'] !== undefined ? (asRecord(args['scope']) as unknown as CollectionScope) : undefined) ?? ({ kind: 'all' } as CollectionScope)
-          if (typeof scope.kind !== 'string') return toolError('invalid-arguments', 'scope.kind 必须是 all/unsorted/channel/creator/theme。')
+          if (typeof scope.kind !== 'string') return toolError('invalid-arguments', 'scope.kind 必须是 all/uncategorized/channel/creator/category/tag。')
           const filters = args['filters'] !== undefined ? (asRecord(args['filters']) as EntryFilters) : undefined
           const limitRaw = typeof args['limit'] === 'number' ? args['limit'] : 10
           const limit = Math.max(1, Math.min(20, Math.floor(limitRaw)))
@@ -311,7 +316,8 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
               path: item.path,
               status: entry?.status ?? null,
               starred: entry?.starred ?? false,
-              themeId: entry?.themeId ?? null,
+              categoryId: entry?.categoryId ?? null,
+              tags: entry !== undefined ? (entry.tags ?? []).map((binding) => binding.tagId) : [],
               collectedAt: entry?.collectedAt ?? null,
               updatedAt: entry?.updatedAt ?? null,
               matches: item.matches,
@@ -583,7 +589,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
             })),
             message:
               result.createdIds.length > 0
-                ? `已收藏 ${result.createdIds.length} 条，正在后台生成文字稿与主题建议；失败不会丢失已保存的链接。`
+                ? `已收藏 ${result.createdIds.length} 条，正在后台生成文字稿与分类建议；失败不会丢失已保存的链接。`
                 : '所选视频已经在收藏里，没有新建条目。',
           }
         } catch (error) {
@@ -594,13 +600,13 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_organize',
       description:
-        '写入（必须经用户确认）。按用户明确指令整理一条收藏：可改主题（themeId 指定已有主题，themeId:null 移回待整理，或用 themeName 在所属博主下新建/复用主题）、星标（starred）、我的笔记（note，整段替换）。只修改传入的字段，未传入的保持不变；不会删除收藏，也不会覆盖用户未同意修改的内容。',
+        '写入（必须经用户确认）。按用户明确指令整理一条收藏：可改分类（categoryId 指定已有全局分类，categoryId:null 移入未归类，或用 categoryName 新建/复用全局分类）、星标（starred）、我的笔记（note，整段替换）。只修改传入的字段，未传入的保持不变；不会删除收藏，也不会覆盖用户未同意修改的内容。此工具不修改标签。',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: '要整理的条目 ID。' },
-          themeId: { type: ['string', 'null'], description: '已有主题 ID；传 null 表示移回待整理。' },
-          themeName: { type: 'string', description: '在该条目所属博主下新建或复用同名主题并移入。与 themeId 不能同时传。' },
+          categoryId: { type: ['string', 'null'], description: '已有全局分类 ID；传 null 表示移入未归类（并记为明确决定）。' },
+          categoryName: { type: 'string', description: '全局分类名称：同名分类已存在则复用，否则新建并移入。与 categoryId 不能同时传。' },
           starred: { type: 'boolean', description: '星标状态。' },
           note: { type: 'string', description: '新的「我的笔记」全文（整段替换；原笔记请先读取确认）。' },
         },
@@ -617,39 +623,38 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
           if (entry === undefined) return toolError('not-found', '没有找到这条收藏。')
           const before = service.getEntryDetail(id)?.entry
           if (before === undefined) return toolError('not-found', '没有找到这条收藏。')
-          const patch: { themeId?: string | null; starred?: boolean; note?: string } = {}
-          let createdThemeName: string | undefined
-          if (args['themeId'] !== undefined && args['themeName'] !== undefined) {
-            return toolError('invalid-arguments', 'themeId 与 themeName 不能同时传入。')
+          const patch: { categoryId?: string | null; starred?: boolean; note?: string } = {}
+          let createdCategoryName: string | undefined
+          if (args['categoryId'] !== undefined && args['categoryName'] !== undefined) {
+            return toolError('invalid-arguments', 'categoryId 与 categoryName 不能同时传入。')
           }
-          if (args['themeId'] !== undefined) {
-            if (args['themeId'] !== null && typeof args['themeId'] !== 'string') return toolError('invalid-arguments', 'themeId 必须是字符串或 null。')
-            patch.themeId = args['themeId'] as string | null
-          } else if (args['themeName'] !== undefined) {
-            const name = normalizeThemeName(asString(args['themeName']))
-            if (name === '') return toolError('invalid-arguments', 'themeName 不能为空。')
-            if (entry.creatorId === undefined) return toolError('conflict', '这条收藏还没有识别出博主，暂时不能在博主下新建主题。')
-            const existing = service.data.themes.find((t) => t.creatorId === entry.creatorId && normalizeThemeName(t.name).toLowerCase() === name.toLowerCase())
+          if (args['categoryId'] !== undefined) {
+            if (args['categoryId'] !== null && typeof args['categoryId'] !== 'string') return toolError('invalid-arguments', 'categoryId 必须是字符串或 null。')
+            patch.categoryId = args['categoryId'] as string | null
+          } else if (args['categoryName'] !== undefined) {
+            const name = normalizeCategoryName(asString(args['categoryName']))
+            if (name === '') return toolError('invalid-arguments', 'categoryName 不能为空。')
+            const existing = service.data.categories.find((t) => normalizeCategoryName(t.name).toLowerCase() === name.toLowerCase())
             if (existing !== undefined) {
-              patch.themeId = existing.id
+              patch.categoryId = existing.id
             } else {
-              const created = await service.createTheme({ creatorId: entry.creatorId, name })
-              patch.themeId = created.id
-              createdThemeName = created.name
+              const created = await service.createCategory({ name })
+              patch.categoryId = created.id
+              createdCategoryName = created.name
             }
           }
           if (typeof args['starred'] === 'boolean') patch.starred = args['starred']
           if (typeof args['note'] === 'string') patch.note = args['note']
-          if (Object.keys(patch).length === 0) return toolError('invalid-arguments', '至少传入 themeId、themeName、starred、note 中的一个。')
+          if (Object.keys(patch).length === 0) return toolError('invalid-arguments', '至少传入 categoryId、categoryName、starred、note 中的一个。')
           await service.updateEntry({ id, patch })
           const after = service.data.entries.find((e) => e.id === id)
           return {
             ok: true,
             entryId: id,
             changed: Object.keys(patch),
-            ...(createdThemeName !== undefined ? { createdTheme: createdThemeName } : {}),
-            before: before === undefined ? null : { themeId: before.themeId, starred: before.starred, noteLength: before.note.length },
-            after: after === undefined ? null : { themeId: after.themeId, starred: after.starred, noteLength: after.note.length, themeSource: after.themeSource },
+            ...(createdCategoryName !== undefined ? { createdCategory: createdCategoryName } : {}),
+            before: before === undefined ? null : { categoryId: before.categoryId, starred: before.starred, noteLength: before.note.length },
+            after: after === undefined ? null : { categoryId: after.categoryId, starred: after.starred, noteLength: after.note.length, categorySource: after.categorySource },
             message: '已按你的指令更新；未传入的字段保持不变。',
           }
         } catch (error) {
@@ -660,14 +665,14 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_refresh',
       description:
-        '写入（必须经用户确认）。刷新一条收藏的部分或全部分项。parts 可选 info（视频信息）、transcript（重新转写文字稿）、comments（重新采集评论）、suggest（重新生成主题建议）；不传表示全部。刷新只重跑指定步骤，失败不会清空已有文字稿、评论快照、主题、星标或笔记。',
+        '写入（必须经用户确认）。刷新一条收藏的部分或全部分项。parts 可选 info（视频信息）、transcript（重新转写文字稿）、tags（重新整理 AI 标签）、comments（重新采集评论）、suggest（重新生成分类建议）；不传表示全部。刷新只重跑指定步骤，失败不会清空已有文字稿、评论快照、分类、标签、星标或笔记。',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: '条目 ID。' },
           parts: {
             type: 'array',
-            items: { type: 'string', enum: ['info', 'transcript', 'comments', 'suggest'] },
+            items: { type: 'string', enum: ['info', 'transcript', 'tags', 'comments', 'suggest'] },
             description: '可选，要刷新的分项；默认全部。',
           },
         },
@@ -683,13 +688,13 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
           const entry = resultEntry(service, id)
           if (entry === undefined) return toolError('not-found', '没有找到这条收藏。')
           const rawParts = Array.isArray(args['parts']) ? args['parts'].filter((p): p is string => typeof p === 'string') : undefined
-          const allowed = ['info', 'transcript', 'comments', 'suggest'] as const
+          const allowed = ['info', 'transcript', 'tags', 'comments', 'suggest'] as const
           if (rawParts !== undefined) {
             for (const part of rawParts) if (!(allowed as readonly string[]).includes(part)) return toolError('invalid-arguments', `未知的 parts 值：${part}`)
           }
           const result = await service.refreshEntry({
             id,
-            ...(rawParts !== undefined ? { parts: rawParts as ('info' | 'transcript' | 'comments' | 'suggest')[] } : {}),
+            ...(rawParts !== undefined ? { parts: rawParts as ('info' | 'transcript' | 'tags' | 'comments' | 'suggest')[] } : {}),
           })
           return {
             ok: true,
@@ -750,13 +755,13 @@ export function describeCollectionAction(
     const entry = service.data.entries.find((e) => e.id === id)
     const titleText = entry?.title ?? '未知条目'
     const changes: string[] = []
-    if (typeof args['themeId'] === 'string') {
-      const theme = service.data.themes.find((t) => t.id === args['themeId'])
-      changes.push(`主题 → ${theme?.name ?? args['themeId']}`)
-    } else if (args['themeId'] === null) {
-      changes.push('主题 → 待整理')
+    if (typeof args['categoryId'] === 'string') {
+      const category = service.data.categories.find((t) => t.id === args['categoryId'])
+      changes.push(`分类 → ${category?.name ?? args['categoryId']}`)
+    } else if (args['categoryId'] === null) {
+      changes.push('分类 → 未归类')
     }
-    if (typeof args['themeName'] === 'string' && args['themeName'].trim() !== '') changes.push(`主题 →（新建或复用）${args['themeName'].trim()}`)
+    if (typeof args['categoryName'] === 'string' && args['categoryName'].trim() !== '') changes.push(`分类 →（新建或复用）${args['categoryName'].trim()}`)
     if (typeof args['starred'] === 'boolean') changes.push(`星标 → ${args['starred'] ? '是' : '否'}`)
     if (typeof args['note'] === 'string') changes.push(`「我的笔记」整段替换为 ${args['note'].length} 字`)
     title = `整理收藏「${titleText}」`
@@ -765,10 +770,10 @@ export function describeCollectionAction(
     const id = asString(args['id'])
     const entry = service.data.entries.find((e) => e.id === id)
     const titleText = entry?.title ?? '未知条目'
-    const labels: Record<string, string> = { info: '视频信息', transcript: '文字稿', comments: '热门评论', suggest: '主题建议' }
-    const parts = Array.isArray(args['parts']) ? args['parts'].filter((p): p is string => typeof p === 'string') : ['info', 'transcript', 'comments', 'suggest']
+    const labels: Record<string, string> = { info: '视频信息', transcript: '文字稿', tags: 'AI 标签', comments: '热门评论', suggest: '分类建议' }
+    const parts = Array.isArray(args['parts']) ? args['parts'].filter((p): p is string => typeof p === 'string') : ['info', 'transcript', 'tags', 'comments', 'suggest']
     title = `刷新收藏「${titleText}」`
-    reason = `${title}（${id}）的：${parts.map((p) => labels[p] ?? p).join('、')}。\n刷新在后台进行，只重跑这些分项；失败时保留已有文字稿、评论快照、主题与笔记。`
+    reason = `${title}（${id}）的：${parts.map((p) => labels[p] ?? p).join('、')}。\n刷新在后台进行，只重跑这些分项；失败时保留已有文字稿、评论快照、分类、标签与笔记。`
   } else if (name.startsWith('collection_')) {
     title = `收藏看板操作：${name}`
     reason = `模型请求调用 ${name}，参数：${JSON.stringify(args).slice(0, 500)}`

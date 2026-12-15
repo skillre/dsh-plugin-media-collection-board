@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_MAX_TRANSCRIPT_CHARS,
   buildSuggestionRequest,
-  generateThemeSuggestion,
-  normalizeThemeName,
+  generateCategorySuggestion,
+  normalizeCategoryName,
   parseSuggestionOutput,
   type SuggestionGenerateOptions,
   type SuggestionInput,
@@ -24,9 +24,9 @@ function makeInput(overrides: Partial<SuggestionInput> = {}): SuggestionInput {
     transcriptText: '今天聊聊商业观察和内容方法。',
     title: '一条值得收藏的视频',
     authorName: '小林',
-    existingThemes: [
-      { id: 'theme-1', name: '商业观察' },
-      { id: 'theme-2', name: '职场成长' },
+    existingCategories: [
+      { id: 'category-1', name: '商业观察' },
+      { id: 'category-2', name: '职场成长' },
     ],
     preferenceExamples: ['商业观察'],
     model: {
@@ -74,10 +74,10 @@ function userTextOf(request: SuggestionGenerateOptions): string {
 }
 
 // ---------------------------------------------------------------------------
-// normalizeThemeName
+// normalizeCategoryName
 // ---------------------------------------------------------------------------
 
-describe('normalizeThemeName', () => {
+describe('normalizeCategoryName', () => {
   it.each([
     ['  # 商业   观察  ', '商业 观察'],
     ['「商业观察」', '商业观察'],
@@ -95,19 +95,19 @@ describe('normalizeThemeName', () => {
     ['话题', '话题'],
     ['话题营销', '话题营销'],
   ])('normalizes %j to %j', (raw, expected) => {
-    expect(normalizeThemeName(raw)).toBe(expected)
+    expect(normalizeCategoryName(raw)).toBe(expected)
   })
 
   it('is idempotent', () => {
     for (const raw of ['#「商业 观察」', '话题: AI 观察', '#商业观察#', '  "内容  方法"  ']) {
-      const once = normalizeThemeName(raw)
-      expect(normalizeThemeName(once)).toBe(once)
+      const once = normalizeCategoryName(raw)
+      expect(normalizeCategoryName(once)).toBe(once)
     }
   })
 
   it('tolerates non-string input at runtime', () => {
-    expect(normalizeThemeName(undefined as unknown as string)).toBe('')
-    expect(normalizeThemeName(42 as unknown as string)).toBe('')
+    expect(normalizeCategoryName(undefined as unknown as string)).toBe('')
+    expect(normalizeCategoryName(42 as unknown as string)).toBe('')
   })
 })
 
@@ -116,9 +116,9 @@ describe('normalizeThemeName', () => {
 // ---------------------------------------------------------------------------
 
 describe('parseSuggestionOutput', () => {
-  it('parses a fenced existing answer and normalizes the theme name', () => {
-    const raw = '```json\n{"kind":"existing","theme":"#「商业观察」"}\n```'
-    expect(parseSuggestionOutput(raw)).toEqual({ kind: 'existing', themeName: '商业观察' })
+  it('parses a fenced existing answer and normalizes the category name', () => {
+    const raw = '```json\n{"kind":"existing","category":"#「商业观察」"}\n```'
+    expect(parseSuggestionOutput(raw)).toEqual({ kind: 'existing', categoryName: '商业观察' })
   })
 
   it('parses prose around the JSON object', () => {
@@ -130,8 +130,8 @@ describe('parseSuggestionOutput', () => {
     const raw = '结果：{"kind":"new","name":"AI {工具} 观察"} 完毕'
     expect(parseSuggestionOutput(raw)).toEqual({ kind: 'new', name: 'AI {工具} 观察' })
 
-    const nested = '{"kind":"existing","theme":"说 \\"你好\\" 的人"}'
-    expect(parseSuggestionOutput(nested)).toEqual({ kind: 'existing', themeName: '说 "你好" 的人' })
+    const nested = '{"kind":"existing","category":"说 \\"你好\\" 的人"}'
+    expect(parseSuggestionOutput(nested)).toEqual({ kind: 'existing', categoryName: '说 "你好" 的人' })
   })
 
   it('ignores extra keys beyond the decisive kind', () => {
@@ -158,8 +158,8 @@ describe('parseSuggestionOutput', () => {
     ['unknown kind', '{"kind":"guess","name":"内容方法"}'],
     ['missing kind', '{"name":"内容方法"}'],
     ['kind casing', '{"kind":"New","name":"内容方法"}'],
-    ['existing without theme', '{"kind":"existing"}'],
-    ['existing with non-string theme', '{"kind":"existing","theme":123}'],
+    ['existing without category', '{"kind":"existing"}'],
+    ['existing with non-string category', '{"kind":"existing","category":123}'],
     ['new without name', '{"kind":"new"}'],
     ['new with empty name', '{"kind":"new","name":"   "}'],
     ['new with quotes only', '{"kind":"new","name":"「」"}'],
@@ -214,11 +214,11 @@ describe('buildSuggestionRequest', () => {
     expect(request.model).toBe('m')
   })
 
-  it('contains existing themes from the input only, plus preference examples', () => {
+  it('contains existing categories from the input only, plus preference examples', () => {
     const request = buildSuggestionRequest(makeInput({
-      existingThemes: [
-        { id: 'theme-a', name: '仅甲主题' },
-        { id: 'theme-b', name: '仅乙主题' },
+      existingCategories: [
+        { id: 'category-a', name: '仅甲主题' },
+        { id: 'category-b', name: '仅乙主题' },
       ],
       preferenceExamples: ['旧偏好甲'],
       title: '标题甲',
@@ -226,15 +226,15 @@ describe('buildSuggestionRequest', () => {
       transcriptText: '稿子正文甲',
     }))
     const user = userTextOf(request)
-    expect(user).toContain('id=theme-a')
+    expect(user).toContain('id=category-a')
     expect(user).toContain('仅甲主题')
-    expect(user).toContain('id=theme-b')
+    expect(user).toContain('id=category-b')
     expect(user).toContain('仅乙主题')
     expect(user).toContain('旧偏好甲')
     expect(user).toContain('标题甲')
     expect(user).toContain('作者甲')
     expect(user).toContain('稿子正文甲')
-    // No built-in or unrelated themes may leak in.
+    // No built-in or unrelated categories may leak in.
     expect(user).not.toContain('商业观察')
     expect(user).not.toContain('职场成长')
     expect(request.system).not.toContain('商业观察')
@@ -254,7 +254,7 @@ describe('buildSuggestionRequest', () => {
 
   it('describes the program contract without a persona or role-play', () => {
     const request = buildSuggestionRequest(makeInput({
-      existingThemes: [],
+      existingCategories: [],
       preferenceExamples: [],
     }))
     const system = request.system!
@@ -266,9 +266,9 @@ describe('buildSuggestionRequest', () => {
     expect(system).toContain('24')
     expect(system).not.toContain('你是')
     expect(system).not.toContain('资深')
-    // Empty existing-theme list is stated honestly; no preference section.
+    // Empty existing-category list is stated honestly; no preference section.
     const user = userTextOf(request)
-    expect(user).toContain('该博主暂无已有主题')
+    expect(user).toContain('全库暂无已有分类')
     expect(user).not.toContain('仅作偏好参考')
   })
 
@@ -304,30 +304,30 @@ describe('buildSuggestionRequest', () => {
 })
 
 // ---------------------------------------------------------------------------
-// generateThemeSuggestion — happy paths
+// generateCategorySuggestion — happy paths
 // ---------------------------------------------------------------------------
 
-describe('generateThemeSuggestion (resolution)', () => {
-  it('resolves a fenced existing theme answer and records provenance', async () => {
+describe('generateCategorySuggestion (resolution)', () => {
+  it('resolves a fenced existing category answer and records provenance', async () => {
     const chunks: Chunk[] = [
       delta('```json\n{"kind":"existing",'),
-      delta('"theme":"商业观察"}\n```'),
+      delta('"category":"商业观察"}\n```'),
       {
         type: 'block-end',
         index: 0,
-        block: { type: 'text', text: '```json\n{"kind":"existing","theme":"商业观察"}\n```' },
+        block: { type: 'text', text: '```json\n{"kind":"existing","category":"商业观察"}\n```' },
       },
       finish('stop'),
     ]
     const { llm, requests } = fakeLlm(chunks)
     const input = makeInput()
-    const result = await generateThemeSuggestion(llm, input)
+    const result = await generateCategorySuggestion(llm, input)
 
     expect(result.status).toBe('ready')
     expect(result.candidate).toEqual({
       kind: 'existing',
-      themeId: 'theme-1',
-      themeName: '商业观察',
+      categoryId: 'category-1',
+      categoryName: '商业观察',
     })
     expect(result.error).toBeUndefined()
     expect(result.transcriptTruncated).toBeUndefined()
@@ -350,26 +350,26 @@ describe('generateThemeSuggestion (resolution)', () => {
   it('uses block-end TextBlock text when no text-delta was seen for that index', async () => {
     const { llm } = fakeLlm([
       { type: 'block-start', index: 0, blockType: 'text' },
-      { type: 'block-end', index: 0, block: { type: 'reasoning', text: '{"kind":"existing","theme":"职场成长"}' } },
+      { type: 'block-end', index: 0, block: { type: 'reasoning', text: '{"kind":"existing","category":"职场成长"}' } },
       { type: 'block-end', index: 1, block: { type: 'text', text: '{"kind":"new","name":"内容方法"}' } },
       finish('stop'),
     ])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('ready')
     expect(result.candidate).toEqual({ kind: 'new', name: '内容方法' })
   })
 
   it('prefers text-delta over a duplicate block-end for the same index', async () => {
     const { llm } = fakeLlm([
-      delta('{"kind":"existing","theme":"职场成长"}', 0),
+      delta('{"kind":"existing","category":"职场成长"}', 0),
       // If this block-end were appended (double counted) or preferred, it
       // would override the deltas or corrupt the JSON.
       { type: 'block-end', index: 0, block: { type: 'text', text: '{"kind":"new","name":"干扰项"}' } },
       finish('stop'),
     ])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('ready')
-    expect(result.candidate).toEqual({ kind: 'existing', themeId: 'theme-2', themeName: '职场成长' })
+    expect(result.candidate).toEqual({ kind: 'existing', categoryId: 'category-2', categoryName: '职场成长' })
   })
 
   it('joins multiple text block indexes in order and ignores non-text chunks', async () => {
@@ -378,47 +378,47 @@ describe('generateThemeSuggestion (resolution)', () => {
       delta('{"kind":"existing",', 1),
       { type: 'usage', tokens: 10 },
       { type: 'tool-call-delta', index: 2, text: '{}' },
-      delta('"theme":"商业观察"}', 1),
+      delta('"category":"商业观察"}', 1),
       finish('stop'),
     ])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('ready')
-    expect(result.candidate).toEqual({ kind: 'existing', themeId: 'theme-1', themeName: '商业观察' })
+    expect(result.candidate).toEqual({ kind: 'existing', categoryId: 'category-1', categoryName: '商业观察' })
   })
 
-  it('normalizes a proposed new theme name', async () => {
+  it('normalizes a proposed new category name', async () => {
     const { llm } = fakeLlm(answer('{"kind":"new","name":"  # 「内容   方法」 "}'))
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('ready')
     expect(result.candidate).toEqual({ kind: 'new', name: '内容 方法' })
   })
 
-  it('converts a new name that collides with an existing theme after normalization', async () => {
+  it('converts a new name that collides with an existing category after normalization', async () => {
     const input = makeInput({
-      existingThemes: [
-        { id: 'theme-x', name: '内容 方法' },
-        { id: 'theme-y', name: 'AI 观察' },
+      existingCategories: [
+        { id: 'category-x', name: '内容 方法' },
+        { id: 'category-y', name: 'AI 观察' },
       ],
     })
-    const first = await generateThemeSuggestion(
+    const first = await generateCategorySuggestion(
       fakeLlm(answer('{"kind":"new","name":"#「内容  方法」"}')).llm,
       input,
     )
     expect(first.status).toBe('ready')
-    expect(first.candidate).toEqual({ kind: 'existing', themeId: 'theme-x', themeName: '内容 方法' })
+    expect(first.candidate).toEqual({ kind: 'existing', categoryId: 'category-x', categoryName: '内容 方法' })
 
     // Case-insensitive collision against the exact stored display name.
-    const second = await generateThemeSuggestion(
+    const second = await generateCategorySuggestion(
       fakeLlm(answer('{"kind":"new","name":"# ai 观察"}')).llm,
       input,
     )
     expect(second.status).toBe('ready')
-    expect(second.candidate).toEqual({ kind: 'existing', themeId: 'theme-y', themeName: 'AI 观察' })
+    expect(second.candidate).toEqual({ kind: 'existing', categoryId: 'category-y', categoryName: 'AI 观察' })
   })
 
-  it('treats an existing-kind answer that names no existing theme as a new proposal', async () => {
-    const result = await generateThemeSuggestion(
-      fakeLlm(answer('{"kind":"existing","theme":"# 新领域"}')).llm,
+  it('treats an existing-kind answer that names no existing category as a new proposal', async () => {
+    const result = await generateCategorySuggestion(
+      fakeLlm(answer('{"kind":"existing","category":"# 新领域"}')).llm,
       makeInput(),
     )
     expect(result.status).toBe('ready')
@@ -426,8 +426,8 @@ describe('generateThemeSuggestion (resolution)', () => {
   })
 
   it('returns none when an existing-kind answer has no valid fallback name', async () => {
-    const result = await generateThemeSuggestion(
-      fakeLlm(answer('{"kind":"existing","theme":"这是一句很长的总结性描述，不适合当主题。"}')).llm,
+    const result = await generateCategorySuggestion(
+      fakeLlm(answer('{"kind":"existing","category":"这是一句很长的总结性描述，不适合当主题。"}')).llm,
       makeInput(),
     )
     expect(result.status).toBe('none')
@@ -437,7 +437,7 @@ describe('generateThemeSuggestion (resolution)', () => {
 
   it('derives modelLabel from provider/model when no label is given', async () => {
     const { llm, requests } = fakeLlm(answer('{"kind":"none"}'))
-    const result = await generateThemeSuggestion(llm, makeInput({
+    const result = await generateCategorySuggestion(llm, makeInput({
       model: { provider: 'my-provider', model: 'my-model' },
     }))
     expect(result.modelLabel).toBe('my-provider/my-model')
@@ -449,10 +449,10 @@ describe('generateThemeSuggestion (resolution)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// generateThemeSuggestion — none / invalid
+// generateCategorySuggestion — none / invalid
 // ---------------------------------------------------------------------------
 
-describe('generateThemeSuggestion (no suggestion)', () => {
+describe('generateCategorySuggestion (no suggestion)', () => {
   it.each([
     ['explicit none', '{"kind":"none"}'],
     ['invalid JSON', '{kind: none}'],
@@ -462,7 +462,7 @@ describe('generateThemeSuggestion (no suggestion)', () => {
     ['new name too long', JSON.stringify({ kind: 'new', name: '长'.repeat(30) })],
   ])('returns status none for %s (not failed)', async (_label, raw) => {
     const { llm } = fakeLlm(answer(raw))
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('none')
     expect(result.candidate).toBeUndefined()
     expect(result.error).toBeUndefined()
@@ -472,7 +472,7 @@ describe('generateThemeSuggestion (no suggestion)', () => {
 
   it('returns none when the stream yields no text at all', async () => {
     const { llm } = fakeLlm([{ type: 'block-end', index: 0, block: { type: 'text', text: '' } }, finish('stop')])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expect(result.status).toBe('none')
     expect(result.candidate).toBeUndefined()
     expect(result.error).toBeUndefined()
@@ -480,7 +480,7 @@ describe('generateThemeSuggestion (no suggestion)', () => {
 
   it('short-circuits to none without calling the model when there is no transcript', async () => {
     const { llm, requests } = fakeLlm(answer('{"kind":"new","name":"猜的"}'))
-    const result = await generateThemeSuggestion(llm, makeInput({ transcriptText: '   \n  ' }))
+    const result = await generateCategorySuggestion(llm, makeInput({ transcriptText: '   \n  ' }))
     expect(result.status).toBe('none')
     expect(result.candidate).toBeUndefined()
     expect(requests).toHaveLength(0)
@@ -488,14 +488,14 @@ describe('generateThemeSuggestion (no suggestion)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// generateThemeSuggestion — truncation flag
+// generateCategorySuggestion — truncation flag
 // ---------------------------------------------------------------------------
 
-describe('generateThemeSuggestion (transcript truncation)', () => {
+describe('generateCategorySuggestion (transcript truncation)', () => {
   it('flags a truncated transcript on the result and tells the model', async () => {
     const transcript = `开头标记${'甲'.repeat(100)}结尾标记`
     const { llm, requests } = fakeLlm(answer('{"kind":"none"}'))
-    const result = await generateThemeSuggestion(
+    const result = await generateCategorySuggestion(
       llm,
       makeInput({ transcriptText: transcript, maxTranscriptChars: 20 }),
     )
@@ -507,7 +507,7 @@ describe('generateThemeSuggestion (transcript truncation)', () => {
 
   it('truncates at the default 30000-character budget', async () => {
     const { llm, requests } = fakeLlm(answer('{"kind":"none"}'))
-    const result = await generateThemeSuggestion(
+    const result = await generateCategorySuggestion(
       llm,
       makeInput({ transcriptText: '乙'.repeat(30005) }),
     )
@@ -517,7 +517,7 @@ describe('generateThemeSuggestion (transcript truncation)', () => {
 
   it('does not flag a short transcript', async () => {
     const { llm, requests } = fakeLlm(answer('{"kind":"none"}'))
-    const result = await generateThemeSuggestion(llm, makeInput({ transcriptText: '短稿' }))
+    const result = await generateCategorySuggestion(llm, makeInput({ transcriptText: '短稿' }))
     expect(result.transcriptTruncated).toBeUndefined()
     expect('transcriptTruncated' in result).toBe(false)
     expect(userTextOf(requests[0]!)).not.toContain('仅提供前')
@@ -525,16 +525,16 @@ describe('generateThemeSuggestion (transcript truncation)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// generateThemeSuggestion — failures
+// generateCategorySuggestion — failures
 // ---------------------------------------------------------------------------
 
-describe('generateThemeSuggestion (model failures)', () => {
-  function expectModelFailure(result: Awaited<ReturnType<typeof generateThemeSuggestion>>) {
+describe('generateCategorySuggestion (model failures)', () => {
+  function expectModelFailure(result: Awaited<ReturnType<typeof generateCategorySuggestion>>) {
     expect(result.status).toBe('failed')
     expect(result.candidate).toBeUndefined()
     expect(result.error).toBeDefined()
     expect(result.error!.category).toBe('model-unavailable')
-    expect(result.error!.message).toBe('暂时没有主题建议，DSH 模型这次没有给出结果。')
+    expect(result.error!.message).toBe('暂时没有分类建议，DSH 模型这次没有给出结果。')
     expect(result.error!.hint).toBe('可以稍后点「重新建议」，或在设置里检查 DSH 模型。')
     expect(result.error!.retryable).toBe(true)
     expect(result.error!.nextAction).toBe('settings-models')
@@ -553,7 +553,7 @@ describe('generateThemeSuggestion (model failures)', () => {
       delta('{"kind":"none"}'),
       { type: 'finish', reason: { kind: 'error', message: 'upstream 500' } },
     ])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).toContain('error')
     expect(requests[0]!.provider).toBe('deepseek')
@@ -562,7 +562,7 @@ describe('generateThemeSuggestion (model failures)', () => {
 
   it('returns failed on a finish chunk with reason aborted when the caller did not cancel', async () => {
     const { llm } = fakeLlm([delta('{"kind":"new",'), finish('aborted')])
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).toContain('aborted')
   })
@@ -573,7 +573,7 @@ describe('generateThemeSuggestion (model failures)', () => {
         throw new Error('socket hang up')
       },
     }
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).toContain('socket hang up')
   })
@@ -587,8 +587,8 @@ describe('generateThemeSuggestion (model failures)', () => {
         })()
       },
     }
-    await expect(generateThemeSuggestion(llm, makeInput())).resolves.toMatchObject({ status: 'failed' })
-    const result = await generateThemeSuggestion(llm, makeInput())
+    await expect(generateCategorySuggestion(llm, makeInput())).resolves.toMatchObject({ status: 'failed' })
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).toContain('connection reset')
   })
@@ -603,7 +603,7 @@ describe('generateThemeSuggestion (model failures)', () => {
         })()
       },
     }
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).toContain('timeout')
   })
@@ -614,7 +614,7 @@ describe('generateThemeSuggestion (model failures)', () => {
         throw new Error('request failed api_key=sk-secret1234567890abcdef Bearer tok_abcdefghijklmnopqrstuvwxyz')
       },
     }
-    const result = await generateThemeSuggestion(llm, makeInput())
+    const result = await generateCategorySuggestion(llm, makeInput())
     expectModelFailure(result)
     expect(result.error!.technical).not.toContain('sk-secret1234567890abcdef')
     expect(result.error!.technical).not.toContain('tok_abcdefghijklmnopqrstuvwxyz')
@@ -622,14 +622,14 @@ describe('generateThemeSuggestion (model failures)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// generateThemeSuggestion — caller cancellation
+// generateCategorySuggestion — caller cancellation
 // ---------------------------------------------------------------------------
 
-describe('generateThemeSuggestion (caller cancellation)', () => {
+describe('generateCategorySuggestion (caller cancellation)', () => {
   it('forwards the caller signal to the model request', async () => {
     const controller = new AbortController()
     const { llm, requests } = fakeLlm(answer('{"kind":"none"}'))
-    const result = await generateThemeSuggestion(llm, makeInput(), controller.signal)
+    const result = await generateCategorySuggestion(llm, makeInput(), controller.signal)
     expect(result.status).toBe('none')
     expect(requests[0]!.signal).toBe(controller.signal)
   })
@@ -637,8 +637,8 @@ describe('generateThemeSuggestion (caller cancellation)', () => {
   it('throws AbortError before calling the model when the signal is already aborted', async () => {
     const controller = new AbortController()
     controller.abort()
-    const { llm, requests } = fakeLlm(answer('{"kind":"existing","theme":"商业观察"}'))
-    await expect(generateThemeSuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
+    const { llm, requests } = fakeLlm(answer('{"kind":"existing","category":"商业观察"}'))
+    await expect(generateCategorySuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
       message: '已取消',
       code: 'ABORT_ERR',
@@ -658,7 +658,7 @@ describe('generateThemeSuggestion (caller cancellation)', () => {
         })()
       },
     }
-    await expect(generateThemeSuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
+    await expect(generateCategorySuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
       message: '已取消',
     })
@@ -674,7 +674,7 @@ describe('generateThemeSuggestion (caller cancellation)', () => {
         })()
       },
     }
-    await expect(generateThemeSuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
+    await expect(generateCategorySuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
     })
   })

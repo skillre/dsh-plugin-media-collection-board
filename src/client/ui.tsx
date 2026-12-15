@@ -1,12 +1,12 @@
 /**
  * Shared UI primitives: accessible modal, global popover menu host, prompt /
- * confirm / theme-chooser dialogs, cover frame, highlighted text, empty state.
+ * confirm / category-chooser dialogs, cover frame, highlighted text, empty state.
  */
 import React from 'react'
-import type { Theme, ThemeSuggestion } from '../types.js'
+import type { Category, CategorySuggestion } from '../types.js'
 import type { CollectionApi } from './api.js'
 import { IconCardBookmark, IconClose } from './icons.js'
-import { errorMessage, segmentByQuery, suggestionView, themeSort } from './logic.js'
+import { errorMessage, segmentByQuery, suggestionView, categorySort } from './logic.js'
 
 // ---------------------------------------------------------------------------
 // Highlighted text
@@ -423,27 +423,24 @@ export function ConfirmDialog(props: ConfirmDialogProps): React.ReactElement {
 }
 
 // ---------------------------------------------------------------------------
-// Theme chooser (change an entry's theme; optionally create a new one)
+// Category chooser (change an entry's category; optionally create a new one)
 // ---------------------------------------------------------------------------
 
-export interface ThemeChooserDialogProps {
+export interface CategoryChooserDialogProps {
   entryId: string
   entryTitle: string
-  creatorId?: string
-  creatorName?: string
-  currentThemeId: string | null
-  themes: Theme[]
+  currentCategoryId: string | null
+  categories: Category[]
   api: CollectionApi
   onClose: () => void
   onChanged: () => void | Promise<void>
   onError?: (message: string) => void
 }
 
-type ThemeChoice = { kind: 'theme'; themeId: string } | { kind: 'new' } | { kind: 'unsorted' }
-
-export function ThemeChooserDialog(props: ThemeChooserDialogProps): React.ReactElement {
-  const ordered = React.useMemo(() => props.themes.slice().sort(themeSort), [props.themes])
-  const [choice, setChoice] = React.useState<ThemeChoice | null>(null)
+export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.ReactElement {
+  const ordered = React.useMemo(() => props.categories.slice().sort(categorySort), [props.categories])
+  const [search, setSearch] = React.useState('')
+  const [newOpen, setNewOpen] = React.useState(false)
   const [newName, setNewName] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
@@ -454,49 +451,24 @@ export function ThemeChooserDialog(props: ThemeChooserDialogProps): React.ReactE
     }
   }, [])
 
-  const apply = async (): Promise<void> => {
-    if (busy) return
-    setError('')
-    if (!choice) {
-      setError('请选择一个主题')
-      return
-    }
-    setBusy(true)
+  const close = (): void => {
     try {
-      let themeId: string | null
-      if (choice.kind === 'new') {
-        const name = newName.trim()
-        if (name === '') {
-          setError('请输入新主题名称')
-          setBusy(false)
-          return
-        }
-        if (!props.creatorId) {
-          setError('这条收藏还没有识别到博主，暂时不能新建主题，可以先移回待整理。')
-          setBusy(false)
-          return
-        }
-        const existing = ordered.find((theme) => theme.name.trim().toLowerCase() === name.toLowerCase())
-        if (existing) {
-          themeId = existing.id
-        } else {
-          const created = await props.api.createTheme({ creatorId: props.creatorId, name })
-          themeId = created.theme.id
-        }
-      } else if (choice.kind === 'theme') {
-        themeId = choice.themeId
-      } else {
-        themeId = null
-      }
-      if (themeId !== props.currentThemeId) {
-        await props.api.updateEntry({ id: props.entryId, patch: { themeId } })
-      }
+      props.onClose()
+    } catch {
+      // ignore
+    }
+  }
+
+  const apply = async (categoryId: string | null): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      // Selecting the current value is allowed: choosing 「未归类」 again is
+      // still an explicit decision and must stop automatic suggestions.
+      await props.api.updateEntry({ id: props.entryId, patch: { categoryId } })
       await props.onChanged()
-      try {
-        props.onClose()
-      } catch {
-        // ignore
-      }
+      if (mountedRef.current) close()
     } catch (err) {
       if (mountedRef.current) {
         setError(errorMessage(err))
@@ -506,97 +478,124 @@ export function ThemeChooserDialog(props: ThemeChooserDialogProps): React.ReactE
     }
   }
 
-  const select = (next: ThemeChoice): void => {
-    setChoice(next)
+  const applyNew = async (): Promise<void> => {
+    if (busy) return
+    const name = newName.trim()
+    if (name === '') {
+      setError('请输入新分类名称')
+      return
+    }
+    setBusy(true)
     setError('')
+    try {
+      const existing = ordered.find((category) => category.name.trim().toLowerCase() === name.toLowerCase())
+      const categoryId = existing !== undefined
+        ? existing.id
+        : (await props.api.createCategory({ name })).category.id
+      await props.api.updateEntry({ id: props.entryId, patch: { categoryId } })
+      await props.onChanged()
+      if (mountedRef.current) close()
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(errorMessage(err))
+        setBusy(false)
+        props.onError?.(errorMessage(err))
+      }
+    }
   }
+
+  const query = search.trim().toLowerCase()
+  const filtered = query === '' ? ordered : ordered.filter((category) => category.name.toLowerCase().includes(query))
 
   return (
     <Modal
-      title="更改主题"
+      title="移到分类"
       onClose={props.onClose}
       dismissable={!busy}
       size="sm"
       footer={
-        <>
-          <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={busy}>
-            取消
-          </button>
-          <button type="button" className="mcb-btn mcb-btn-primary" onClick={() => void apply()} disabled={busy || !choice}>
-            {busy ? '保存中…' : '确定'}
-          </button>
-        </>
+        <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={busy}>
+          取消
+        </button>
       }
     >
-      <p className="mcb-modal-desc">
-        {props.entryTitle}
-        {props.creatorName ? ` · ${props.creatorName}` : ''}
-      </p>
-      <div className="mcb-options" role="radiogroup" aria-label="选择主题">
-        {ordered.map((theme) => {
-          const selected = choice?.kind === 'theme' && choice.themeId === theme.id
+      <p className="mcb-modal-desc">{props.entryTitle}</p>
+      <input
+        className="mcb-input"
+        data-autofocus
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="搜索分类…"
+        aria-label="搜索分类"
+        disabled={busy}
+      />
+      <div className="mcb-options mcb-catlist" role="radiogroup" aria-label="选择分类">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={props.currentCategoryId === null}
+          className="mcb-option"
+          data-selected={props.currentCategoryId === null ? 'true' : undefined}
+          onClick={() => void apply(null)}
+          disabled={busy}
+        >
+          <span aria-hidden="true">{props.currentCategoryId === null ? '●' : '○'}</span>
+          <span className="mcb-option-name">未归类</span>
+          {props.currentCategoryId === null ? <span className="mcb-option-tag">当前</span> : null}
+        </button>
+        {filtered.map((category) => {
+          const selected = category.id === props.currentCategoryId
           return (
             <button
-              key={theme.id}
+              key={category.id}
               type="button"
               role="radio"
               aria-checked={selected}
               className="mcb-option"
               data-selected={selected ? 'true' : undefined}
-              onClick={() => select({ kind: 'theme', themeId: theme.id })}
+              onClick={() => void apply(category.id)}
               disabled={busy}
             >
               <span aria-hidden="true">{selected ? '●' : '○'}</span>
-              <span className="mcb-option-name">{theme.name}</span>
-              {theme.id === props.currentThemeId ? <span className="mcb-option-tag">当前</span> : null}
+              <span className="mcb-option-name">{category.name}</span>
+              {selected ? <span className="mcb-option-tag">当前</span> : null}
             </button>
           )
         })}
+        {filtered.length === 0 ? <p className="mcb-hint-text">没有找到这个分类</p> : null}
         <button
           type="button"
-          role="radio"
-          aria-checked={choice?.kind === 'new'}
-          className="mcb-option"
-          data-selected={choice?.kind === 'new' ? 'true' : undefined}
-          onClick={() => select({ kind: 'new' })}
-          disabled={busy}
+          className="mcb-textbtn mcb-newcat-toggle"
+          onClick={() => setNewOpen(true)}
+          disabled={busy || newOpen}
         >
-          <span aria-hidden="true">{choice?.kind === 'new' ? '●' : '○'}</span>
-          <span className="mcb-option-name">新建主题并移入…</span>
+          ＋ 新建分类并移入…
         </button>
-        {choice?.kind === 'new' ? (
-          <input
-            className="mcb-input"
-            data-autofocus
-            value={newName}
-            onChange={(event) => {
-              setNewName(event.target.value)
-              setError('')
-            }}
-            placeholder="新主题名称"
-            aria-label="新主题名称"
-            disabled={busy}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                void apply()
-              }
-            }}
-          />
+        {newOpen ? (
+          <div className="mcb-field-row mcb-newcat-row">
+            <input
+              className="mcb-input"
+              data-autofocus
+              value={newName}
+              onChange={(event) => {
+                setNewName(event.target.value)
+                setError('')
+              }}
+              placeholder="新分类名称"
+              aria-label="新分类名称"
+              disabled={busy}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void applyNew()
+                }
+              }}
+            />
+            <button type="button" className="mcb-btn mcb-btn-primary mcb-btn-sm" onClick={() => void applyNew()} disabled={busy || newName.trim() === ''}>
+              {busy ? '保存中…' : '新建并移入'}
+            </button>
+          </div>
         ) : null}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={choice?.kind === 'unsorted'}
-          className="mcb-option"
-          data-selected={choice?.kind === 'unsorted' ? 'true' : undefined}
-          onClick={() => select({ kind: 'unsorted' })}
-          disabled={busy}
-        >
-          <span aria-hidden="true">{choice?.kind === 'unsorted' ? '●' : '○'}</span>
-          <span className="mcb-option-name">移回待整理</span>
-          {props.currentThemeId === null ? <span className="mcb-option-tag">当前</span> : null}
-        </button>
       </div>
       {error ? (
         <p className="mcb-error-text" role="alert">
@@ -608,15 +607,15 @@ export function ThemeChooserDialog(props: ThemeChooserDialogProps): React.ReactE
 }
 
 // ---------------------------------------------------------------------------
-// One-line theme suggestion row (shared by cards and the detail header)
+// One-line category suggestion row (shared by cards and the detail header)
 // ---------------------------------------------------------------------------
 
 export function SuggestionRow(props: {
-  suggestion: ThemeSuggestion | undefined
+  suggestion: CategorySuggestion | undefined
   busy?: boolean
   onAdopt: () => void
   onRegenerate?: () => void
-  onChangeTheme?: () => void
+  onChangeCategory?: () => void
   onDismiss?: () => void
 }): React.ReactElement | null {
   const view = suggestionView(props.suggestion)
@@ -637,16 +636,16 @@ export function SuggestionRow(props: {
           采用
         </button>
       ) : null}
-      {props.onChangeTheme ? (
+      {props.onChangeCategory ? (
         <button
           type="button"
           className="mcb-textbtn"
           onClick={(event) => {
             event.stopPropagation()
-            props.onChangeTheme?.()
+            props.onChangeCategory?.()
           }}
         >
-          改主题
+          改分类
         </button>
       ) : null}
       {view.canRegenerate && props.onRegenerate ? (

@@ -20,7 +20,7 @@ import type {
   SearchResponse,
   SearchResultItem,
   StatusFilter,
-  Theme,
+  Category,
 } from './types.js'
 import { activePresentation, displayHeadline } from './presentation.js'
 
@@ -28,14 +28,21 @@ export function isInScope(entry: Entry, scope: CollectionScope): boolean {
   switch (scope.kind) {
     case 'all':
       return true
-    case 'unsorted':
-      return entry.themeId === null
+    case 'uncategorized':
+      return entry.categoryId === null
     case 'channel':
       return scope.platform === undefined || entry.platform === scope.platform
     case 'creator':
       return scope.creatorId === undefined || entry.creatorId === scope.creatorId
-    case 'theme':
-      return scope.themeId === undefined || entry.themeId === scope.themeId
+    case 'category':
+      return scope.categoryId === undefined || entry.categoryId === scope.categoryId
+    case 'tag': {
+      if (scope.range !== undefined && !isInScope(entry, scope.range)) return false
+      const ids = Array.isArray(scope.tagIds) ? scope.tagIds.filter((id) => typeof id === 'string' && id !== '') : []
+      if (ids.length === 0) return true
+      const own = new Set((entry.tags ?? []).map((binding) => binding.tagId))
+      return scope.tagMatch === 'all' ? ids.every((id) => own.has(id)) : ids.some((id) => own.has(id))
+    }
     default:
       return false
   }
@@ -90,34 +97,43 @@ export function passesFilters(entry: Entry, filters: EntryFilters | undefined): 
 
 export function pathForEntry(data: LibraryData, entry: Entry): string[] {
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const theme = entry.themeId === null ? undefined : data.themes.find((t) => t.id === entry.themeId)
+  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
   return [
     platformLabel(entry.platform),
     creator?.name ?? entry.authorName ?? '未知博主',
-    theme?.name ?? '待整理',
+    category?.name ?? '未归类',
   ]
 }
 
-export function themeNameOf(data: Pick<LibraryData, 'themes'>, themeId: string | null): string | undefined {
-  if (themeId === null) return undefined
-  return data.themes.find((theme: Theme) => theme.id === themeId)?.name
+export function categoryNameOf(data: Pick<LibraryData, 'categories'>, categoryId: string | null): string | undefined {
+  if (categoryId === null) return undefined
+  return data.categories.find((category: Category) => category.id === categoryId)?.name
 }
 
 /** Counts used by the tree and the board header. */
 export function buildCounts(data: Pick<LibraryData, 'entries'>): Counts {
   const counts: Counts = {
     all: data.entries.length,
-    unsorted: 0,
+    uncategorized: 0,
     byChannel: {},
     byCreator: {},
-    byTheme: {},
+    byCategory: {},
+    byTag: {},
+    tagged: 0,
+    tagAssignments: 0,
     ready: 0,
     processing: 0,
     incomplete: 0,
   }
   for (const entry of data.entries) {
-    if (entry.themeId === null) counts.unsorted += 1
-    else counts.byTheme[entry.themeId] = (counts.byTheme[entry.themeId] ?? 0) + 1
+    if (entry.categoryId === null) counts.uncategorized += 1
+    else counts.byCategory[entry.categoryId] = (counts.byCategory[entry.categoryId] ?? 0) + 1
+    const tagIds = new Set((entry.tags ?? []).map((binding) => binding.tagId))
+    if (tagIds.size > 0) counts.tagged += 1
+    for (const tagId of tagIds) {
+      counts.byTag[tagId] = (counts.byTag[tagId] ?? 0) + 1
+      counts.tagAssignments += 1
+    }
     counts.byChannel[entry.platform] = (counts.byChannel[entry.platform] ?? 0) + 1
     if (entry.creatorId !== undefined) {
       counts.byCreator[entry.creatorId] = (counts.byCreator[entry.creatorId] ?? 0) + 1
@@ -149,7 +165,7 @@ interface FieldHit {
 
 function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const theme = entry.themeId === null ? undefined : data.themes.find((t) => t.id === entry.themeId)
+  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
   const hits: FieldHit[] = []
   if (entry.title !== undefined && entry.title !== '') hits.push({ field: 'title', text: entry.title })
   const presentation = activePresentation(entry)
@@ -161,7 +177,11 @@ function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
   }
   if (creator !== undefined) hits.push({ field: 'creator', text: creator.name })
   else if (entry.authorName !== undefined) hits.push({ field: 'creator', text: entry.authorName })
-  if (theme !== undefined) hits.push({ field: 'theme', text: theme.name })
+  if (category !== undefined) hits.push({ field: 'category', text: category.name })
+  for (const binding of entry.tags ?? []) {
+    const tag = data.tags.find((item) => item.id === binding.tagId)
+    if (tag !== undefined) hits.push({ field: 'tag', text: tag.name })
+  }
   if (entry.note.trim() !== '') hits.push({ field: 'note', text: entry.note })
   if (entry.transcript !== undefined) {
     entry.transcript.paragraphs.forEach((paragraph, paragraphIndex) => {
@@ -181,7 +201,7 @@ function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
 }
 
 /**
- * Search the original caption, derived short headline/summary, creator, theme,
+ * Search the original caption, derived short headline/summary, creator, category,
  * transcript, note and collected comment text.
  * Every whitespace-separated token must appear somewhere in the entry's
  * searchable text; each field that contains a token yields one snippet.

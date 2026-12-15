@@ -60,37 +60,42 @@ const actionSchemas: Record<CollectionAction, z.ZodTypeAny> = {
       action: z.literal('updateEntry'),
       id,
       patch: z
-        .object({ note: z.string().max(200000).optional(), starred: z.boolean().optional(), themeId: z.string().nullable().optional() })
+        .object({ note: z.string().max(200000).optional(), starred: z.boolean().optional(), categoryId: z.string().nullable().optional() })
         .strict(),
     })
     .strict(),
-  createTheme: z.object({ action: z.literal('createTheme'), creatorId: id, name: z.string().max(120) }).strict(),
-  renameTheme: z.object({ action: z.literal('renameTheme'), id, name: z.string().max(120) }).strict(),
-  reorderThemes: z.object({ action: z.literal('reorderThemes'), creatorId: id, orderedIds: z.array(id).max(2000) }).strict(),
-  deleteTheme: z
+  createCategory: z.object({ action: z.literal('createCategory'), name: z.string().max(120) }).strict(),
+  renameCategory: z.object({ action: z.literal('renameCategory'), id, name: z.string().max(120) }).strict(),
+  reorderCategories: z.object({ action: z.literal('reorderCategories'), orderedIds: z.array(id).max(2000) }).strict(),
+  deleteCategory: z
     .object({
-      action: z.literal('deleteTheme'),
+      action: z.literal('deleteCategory'),
       id,
       moveTo: z.union([
-        z.object({ kind: z.literal('theme'), themeId: id }).strict(),
-        z.object({ kind: z.literal('unsorted') }).strict(),
-      ]),
+        z.object({ kind: z.literal('category'), categoryId: id }).strict(),
+        z.object({ kind: z.literal('uncategorized') }).strict(),
+      ]).optional(),
     })
     .strict(),
+  mergeCategories: z.object({ action: z.literal('mergeCategories'), sourceId: id, targetId: id }).strict(),
   reorderCreators: z.object({ action: z.literal('reorderCreators'), platform: z.string().max(80), orderedIds: z.array(id).max(2000) }).strict(),
   adoptSuggestion: z.object({ action: z.literal('adoptSuggestion'), id }).strict(),
   dismissSuggestion: z.object({ action: z.literal('dismissSuggestion'), id }).strict(),
   regenerateSuggestion: z.object({ action: z.literal('regenerateSuggestion'), id }).strict(),
   regeneratePresentation: z.object({ action: z.literal('regeneratePresentation'), id }).strict(),
+  removeEntryTag: z.object({ action: z.literal('removeEntryTag'), entryId: id, tagId: id }).strict(),
+  restoreEntryTag: z.object({ action: z.literal('restoreEntryTag'), entryId: id, tagId: id }).strict(),
+  regenerateEntryTags: z.object({ action: z.literal('regenerateEntryTags'), id }).strict(),
+  dismissMigration: z.object({ action: z.literal('dismissMigration'), dismissed: z.boolean().optional() }).strict(),
   refreshEntry: z
     .object({
       action: z.literal('refreshEntry'),
       id,
-      parts: z.array(z.enum(['info', 'transcript', 'comments', 'suggest'])).max(4).optional(),
+      parts: z.array(z.enum(['info', 'transcript', 'comments', 'suggest', 'tags'])).max(5).optional(),
     })
     .strict(),
   deleteEntry: z.object({ action: z.literal('deleteEntry'), id }).strict(),
-  retryTaskStep: z.object({ action: z.literal('retryTaskStep'), taskId: id, step: z.enum(['fetch-info', 'media', 'transcribe', 'comments', 'suggest']) }).strict(),
+  retryTaskStep: z.object({ action: z.literal('retryTaskStep'), taskId: id, step: z.enum(['fetch-info', 'media', 'transcribe', 'comments', 'suggest', 'tags']) }).strict(),
   cancelTask: z.object({ action: z.literal('cancelTask'), taskId: id }).strict(),
   updateSettings: z.object({ action: z.literal('updateSettings'), patch: loose }).strict(),
   setCredential: z.object({ action: z.literal('setCredential'), ref: z.string().max(200), value: z.string().min(1).max(20000) }).strict(),
@@ -154,18 +159,20 @@ async function dispatch(service: CollectionService, action: CollectionAction, pa
       return service.confirmImport(payload as never)
     case 'updateEntry':
       return { entry: await service.updateEntry(payload as never) }
-    case 'createTheme': {
-      const theme = await service.createTheme({ creatorId: String(payload['creatorId']), name: String(payload['name']) })
-      return { theme }
+    case 'createCategory': {
+      const category = await service.createCategory({ name: String(payload['name']) })
+      return { category }
     }
-    case 'renameTheme': {
-      const theme = await service.renameTheme({ id: String(payload['id']), name: String(payload['name']) })
-      return { theme }
+    case 'renameCategory': {
+      const category = await service.renameCategory({ id: String(payload['id']), name: String(payload['name']) })
+      return { category }
     }
-    case 'reorderThemes':
-      return { themes: await service.reorderThemes({ creatorId: String(payload['creatorId']), orderedIds: payload['orderedIds'] as string[] }) }
-    case 'deleteTheme':
-      return service.deleteTheme(payload as never)
+    case 'reorderCategories':
+      return { categories: await service.reorderCategories({ orderedIds: payload['orderedIds'] as string[] }) }
+    case 'deleteCategory':
+      return service.deleteCategory(payload as never)
+    case 'mergeCategories':
+      return service.mergeCategories(payload as never)
     case 'reorderCreators':
       return { creators: await service.reorderCreators({ platform: String(payload['platform']), orderedIds: payload['orderedIds'] as string[] }) }
     case 'adoptSuggestion':
@@ -176,6 +183,14 @@ async function dispatch(service: CollectionService, action: CollectionAction, pa
       return service.regenerateSuggestion({ id: String(payload['id']) })
     case 'regeneratePresentation':
       return service.regeneratePresentation({ id: String(payload['id']) })
+    case 'removeEntryTag':
+      return service.removeEntryTag({ entryId: String(payload['entryId']), tagId: String(payload['tagId']) })
+    case 'restoreEntryTag':
+      return service.restoreEntryTag({ entryId: String(payload['entryId']), tagId: String(payload['tagId']) })
+    case 'regenerateEntryTags':
+      return service.regenerateEntryTags({ id: String(payload['id']) })
+    case 'dismissMigration':
+      return service.dismissMigration({ ...(typeof payload['dismissed'] === 'boolean' ? { dismissed: payload['dismissed'] } : {}) })
     case 'refreshEntry':
       return service.refreshEntry(payload as never)
     case 'deleteEntry':

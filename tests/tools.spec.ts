@@ -44,11 +44,11 @@ describe('collection tool surface', () => {
 })
 
 describe('read tools', () => {
-  it('tree counts and creator/theme structure', async () => {
+  it('tree counts and creator/category structure', async () => {
     const e = await env()
     const defs = createCollectionToolDefinitions(e.service)
     const empty = await call(byName(defs, 'collection_tree'), {})
-    expect(empty).toMatchObject({ ok: true, counts: { all: 0, unsorted: 0 } })
+    expect(empty).toMatchObject({ ok: true, counts: { all: 0, uncategorized: 0 } })
 
     // Create one entry through the tool flow below, then check the tree again.
     const preview = await call(byName(defs, 'collection_preview_import'), { text: `看 ${VIDEO_URL}` })
@@ -58,11 +58,11 @@ describe('read tools', () => {
     expect(imported.createdIds).toHaveLength(1)
     await waitFor(e)
     const tree = await call(byName(defs, 'collection_tree'), {})
-    expect(tree.counts).toMatchObject({ all: 1, unsorted: 1 })
-    const channels = tree.channels as { label: string; count: number; creators: { name: string; count: number; themes: unknown[] }[] }[]
+    expect(tree.counts).toMatchObject({ all: 1, uncategorized: 1 })
+    const channels = tree.channels as { label: string; count: number; creators: { name: string; count: number }[] }[]
     expect(channels[0]).toMatchObject({ label: '抖音', count: 1 })
     expect(channels[0]!.creators[0]).toMatchObject({ name: '测试博主', count: 1 })
-    expect(channels[0]!.creators[0]!.themes).toEqual([])
+    expect((tree.categories as unknown[]).length).toBe(0)
   })
 
   it('preview is read-only and returns a token; import rejects unknown tokens and out-of-preview URLs', async () => {
@@ -98,7 +98,7 @@ describe('read tools', () => {
     expect(search).toMatchObject({ ok: true, total: 1 })
     const item = (search.items as { entryId: string; title: string; path: string[]; matches: { field: string; paragraphIndex?: number; snippet: string }[] }[])[0]!
     expect(item.entryId).toBe(entryId)
-    expect(item.path).toEqual(['抖音', '测试博主', '待整理'])
+    expect(item.path).toEqual(['抖音', '测试博主', '未归类'])
     expect(item.matches[0]).toMatchObject({ field: 'transcript', paragraphIndex: 1 })
     expect(search.dataNotice).toContain('第三方')
 
@@ -177,7 +177,7 @@ describe('write confirmation and organize/refresh', () => {
     const presentCall = byName(defs, 'collection_import_selected').presentCall!(args) as { card: string; title: string }
     expect(presentCall.title).toContain('导入 1 条收藏')
 
-    const organizeArgs = { id: entryId, themeName: '商业观察', starred: true }
+    const organizeArgs = { id: entryId, categoryName: '商业观察', starred: true }
     const organizeDecision = (await handler({ name: 'collection_organize', arguments: organizeArgs }, async () => ({ kind: 'allow' }))) as { kind: string; reason: string }
     expect(organizeDecision.kind).toBe('ask')
     expect(organizeDecision.reason).toContain('商业观察')
@@ -200,23 +200,23 @@ describe('write confirmation and organize/refresh', () => {
     const noChange = await call(byName(defs, 'collection_organize'), { id: entryId })
     expect(noChange).toMatchObject({ ok: false, error: { code: 'invalid-arguments' } })
 
-    const organized = await call(byName(defs, 'collection_organize'), { id: entryId, themeName: '内容方法', starred: true })
+    const organized = await call(byName(defs, 'collection_organize'), { id: entryId, categoryName: '内容方法', starred: true })
     expect(organized).toMatchObject({ ok: true, entryId })
-    expect(organized.changed).toEqual(expect.arrayContaining(['themeId', 'starred']))
+    expect(organized.changed).toEqual(expect.arrayContaining(['categoryId', 'starred']))
     let entry = e.service.data.entries[0]!
-    expect(entry.themeId).toBeTruthy()
-    expect(entry.themeSource).toBe('manual')
+    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categorySource).toBe('manual')
     expect(entry.starred).toBe(true)
     expect(entry.note).toBe('原有笔记')
 
     // A second call without note/starred must not reset them.
-    const again = await call(byName(defs, 'collection_organize'), { id: entryId, themeId: null })
+    const again = await call(byName(defs, 'collection_organize'), { id: entryId, categoryId: null })
     expect(again).toMatchObject({ ok: true })
     entry = e.service.data.entries[0]!
-    expect(entry.themeId).toBeNull()
+    expect(entry.categoryId).toBeNull()
     expect(entry.starred).toBe(true)
     expect(entry.note).toBe('原有笔记')
-    expect(e.service.data.themes).toHaveLength(1)
+    expect(e.service.data.categories).toHaveLength(1)
 
     // Setting a note replaces the whole note, on explicit instruction only.
     const withNote = await call(byName(defs, 'collection_organize'), { id: entryId, note: '新笔记' })

@@ -95,7 +95,7 @@ export function ConversationDockCard(props: ConversationDockCardProps): React.Re
     if (entry) {
       title = entryTitle(entry)
       const snapshot = latestCommentSnapshot(detail as EntryDetail)
-      sub = `正在讨论：${platformLabel(entry.platform)} · ${detail?.creator?.name ?? entry.authorName ?? '未知博主'} · ${detail?.theme?.name ?? '待整理'} · ${completenessText(entry.status, snapshot?.items?.length)}`
+      sub = `正在讨论：${platformLabel(entry.platform)} · ${detail?.creator?.name ?? entry.authorName ?? '未知博主'} · ${detail?.category?.name ?? '未归类'} · ${completenessText(entry.status, snapshot?.items?.length)}`
     } else {
       sub = '对应的收藏条目已不在资料库中（原收藏可能已被删除），DSH 对话仍会保留。'
     }
@@ -103,9 +103,10 @@ export function ConversationDockCard(props: ConversationDockCardProps): React.Re
     const scope = link.scope.scope
     let scopeText = '当前分类'
     if (scope?.kind === 'all') scopeText = '全部收藏'
-    else if (scope?.kind === 'unsorted') scopeText = '待整理'
+    else if (scope?.kind === 'uncategorized') scopeText = '未归类'
     else if (scope?.kind === 'channel') scopeText = platformLabel(scope.platform)
-    else if (scope?.kind === 'creator' || scope?.kind === 'theme') scopeText = '指定分类'
+    else if (scope?.kind === 'creator' || scope?.kind === 'category') scopeText = '指定分类'
+    else if (scope?.kind === 'tag') scopeText = '标签筛选'
     sub = `范围：${scopeText} · 资料由 DSH 通过收藏工具按需读取`
   }
 

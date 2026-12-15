@@ -114,6 +114,34 @@ export function IconMore(props: IconProps): React.ReactElement {
   )
 }
 
+export function IconInbox(props: IconProps): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M2.4 8.6 4 3.4h8l1.6 5.2v3.8H2.4z" />
+      <path d="M2.4 8.6h3.2l.8 1.6h3.2l.8-1.6h3.2" />
+    </Svg>
+  )
+}
+
+export function IconTag(props: IconProps): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M2.4 3.6v4.1l5.4 5.4a1.2 1.2 0 0 0 1.7 0l2.4-2.4a1.2 1.2 0 0 0 0-1.7L6.5 3.6H2.4z" />
+      <circle cx="5" cy="6.2" r="1" />
+    </Svg>
+  )
+}
+
+export function IconSidebar(props: IconProps & { opened?: boolean }): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.5" />
+      <path d="M6.2 2.6v10.8" />
+      {props.opened === false ? <path d="M9 6.2 11 8l-2 1.8" /> : <path d="M11 6.2 9 8l2 1.8" />}
+    </Svg>
+  )
+}
+
 export function IconArrowLeft(props: IconProps): React.ReactElement {
   return (
     <Svg {...props}>

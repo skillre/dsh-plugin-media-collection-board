@@ -4,7 +4,7 @@ import {
   classifyUrl,
   cleanUrl,
   extractUrls,
-  normalizeThemeName,
+  normalizeCategoryName,
   normalizeUrl,
   recognizeLinks,
 } from '../src/link.js'
@@ -79,10 +79,10 @@ describe('link extraction and recognition', () => {
     expect(canonicalKeyFor('douyin', undefined, 'https://v.douyin.com/x/')).toBe('url:https://v.douyin.com/x')
   })
 
-  it('normalizes theme names for same-creator duplicate checks', () => {
-    expect(normalizeThemeName('  #商业观察  ')).toBe('商业观察')
-    expect(normalizeThemeName('话题：内容方法')).toBe('内容方法')
-    expect(normalizeThemeName('“商业  观察”')).toBe('商业 观察')
-    expect(normalizeThemeName('   ')).toBe('')
+  it('normalizes category names for same-creator duplicate checks', () => {
+    expect(normalizeCategoryName('  #商业观察  ')).toBe('商业观察')
+    expect(normalizeCategoryName('话题：内容方法')).toBe('内容方法')
+    expect(normalizeCategoryName('“商业  观察”')).toBe('商业 观察')
+    expect(normalizeCategoryName('   ')).toBe('')
   })
 })

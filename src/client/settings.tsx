@@ -455,13 +455,15 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     nextAuto: boolean,
     nextPresentation: boolean,
     nextModel: SuggestionModelSetting,
+    nextAutoTag: boolean = settings.autoTag !== false,
   ): Promise<void> => {
     if (modelSave === 'saving') return
     setModelSave('saving')
     setModelError('')
     try {
-      const patch: { autoSuggest: boolean; autoPresentation: boolean; suggestionModel: SuggestionModelSetting } = {
+      const patch: { autoSuggest: boolean; autoTag: boolean; autoPresentation: boolean; suggestionModel: SuggestionModelSetting } = {
         autoSuggest: nextAuto,
+        autoTag: nextAutoTag,
         autoPresentation: nextPresentation,
         suggestionModel: nextModel,
       }
@@ -476,6 +478,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
 
   const currentModel = settings.suggestionModel ?? { mode: 'follow-default' as const }
   const autoPresentation = settings.autoPresentation !== false
+  const autoTag = settings.autoTag !== false
   const modelOptions = models?.options ?? []
   const modelFailures = models?.failures ?? []
   let modelSelectValue = 'follow-default'
@@ -498,7 +501,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         ...(option.reasoningEffort ? { reasoningEffort: option.reasoningEffort } : {}),
       }
     } else return
-    void saveModelSettings(settings.autoSuggest === true, autoPresentation, next)
+    void saveModelSettings(settings.autoSuggest === true, autoPresentation, next, autoTag)
   }
 
   // ---- health summary ----
@@ -531,7 +534,8 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const summaryLines: { key: string; value: string }[] = [
     { key: '抖音采集：', value: builtinDouyinLabel(health?.builtinDouyin?.status) },
     { key: '语音转写：', value: transcriptionSummary },
-    { key: '主题建议：', value: suggestionSummary },
+    { key: '分类建议：', value: suggestionSummary },
+    { key: 'AI 标签：', value: autoTag ? '文字稿就绪后自动整理' : '已关闭自动整理' },
     { key: '标题提炼：', value: presentationSummary },
     { key: '临时媒体：', value: tempSummary },
   ]
@@ -912,9 +916,9 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     const auto = settings.autoSuggest === true
     return (
       <React.Fragment>
-        <section className="mcb-card-block" aria-label="主题建议">
+        <section className="mcb-card-block" aria-label="分类建议">
           <div className="mcb-block-head">
-            <h3>主题建议</h3>
+            <h3>分类建议</h3>
             {modelSave === 'saving' ? <span className="mcb-hint-text">保存中…</span> : modelSave === 'saved' ? <span className="mcb-ok-text">已保存</span> : null}
           </div>
           <label className="mcb-checklabel">
@@ -922,15 +926,15 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               type="checkbox"
               checked={auto}
               disabled={modelSave === 'saving'}
-              onChange={(event) => void saveModelSettings(event.target.checked, autoPresentation, currentModel)}
+              onChange={(event) => void saveModelSettings(event.target.checked, autoPresentation, currentModel, autoTag)}
             />
-            新内容生成主题建议
+            新内容生成分类建议
           </label>
           <p className="mcb-hint-text">
-            每条新文字稿就绪后，为它请求一次主题建议。关闭后仍可手动归类，也可在单条上点「重新建议」。不会自动采用建议，也不会改动你已经确定的分类。
+            从未做过归属决定的新收藏，在文字稿就绪后会请求一次分类建议。关闭后仍可手动归类，也可在单条上点「重新建议」。不会自动采用建议，也不会改动你已经确定的分类或明确选择的「未归类」。
           </p>
           <label className="mcb-field" style={{ maxWidth: 480 }}>
-            <span className="mcb-field-label">主题建议使用的模型</span>
+            <span className="mcb-field-label">智能整理使用的模型</span>
             <select
               className="mcb-select"
               value={modelSelectValue}
@@ -952,7 +956,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               ) : null}
             </select>
           </label>
-          <p className="mcb-hint-text">主题建议与下方的标题提炼使用同一个模型；建议只有你点「采用」才会创建或移动主题。</p>
+          <p className="mcb-hint-text">分类建议、AI 内容标签与标题提炼共用这个模型；分类建议只有你点「采用」才会移动内容。</p>
           {modelOptions.length === 0 ? (
             <p className="mcb-hint-text">
               暂无可用模型。请在 DSH 的模型设置中配置模型；在那之前可以关闭自动建议，资料库的搜索、阅读、导入和手动归类都不依赖模型。
@@ -977,6 +981,25 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           ) : null}
         </section>
 
+        <section className="mcb-card-block" aria-label="AI 内容标签">
+          <div className="mcb-block-head">
+            <h3>AI 内容标签</h3>
+            {modelSave === 'saving' ? <span className="mcb-hint-text">保存中…</span> : modelSave === 'saved' ? <span className="mcb-ok-text">已保存</span> : null}
+          </div>
+          <label className="mcb-checklabel">
+            <input
+              type="checkbox"
+              checked={autoTag}
+              disabled={modelSave === 'saving'}
+              onChange={(event) => void saveModelSettings(auto, autoPresentation, currentModel, event.target.checked)}
+            />
+            文字稿就绪后自动整理 AI 标签
+          </label>
+          <p className="mcb-hint-text">
+            每条内容每版文字稿最多调用一次当前模型，整理 0–5 个带证据的内容标签。只会发送原始文案和文字稿，不会发送评论或笔记；话题标签（#）始终在本地提取，不消耗模型。关闭后仍可在详情里手动点「重新生成」，已有标签与你移除过的标签都会保留。
+          </p>
+        </section>
+
         <section className="mcb-card-block" aria-label="标题与摘要">
           <div className="mcb-block-head">
             <h3>标题与摘要</h3>
@@ -987,7 +1010,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               type="checkbox"
               checked={autoPresentation}
               disabled={modelSave === 'saving'}
-              onChange={(event) => void saveModelSettings(auto, event.target.checked, currentModel)}
+              onChange={(event) => void saveModelSettings(auto, event.target.checked, currentModel, autoTag)}
             />
             长文案自动提炼短标题与摘要
           </label>
@@ -1052,10 +1075,10 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           <h3>不同操作分别会发生什么</h3>
           <ul className="mcb-bullets">
             <li>
-              <strong>删除收藏</strong>：删除本机保存的这条收藏、文字稿、评论快照、主题建议与笔记，并移除它与分析对话的关联；不会删除 DSH 中的会话记录，也不会删除原始视频。删除后不可恢复。
+              <strong>删除收藏</strong>：删除本机保存的这条收藏、文字稿、评论快照、分类建议与笔记，并移除它与分析对话的关联；不会删除 DSH 中的会话记录，也不会删除原始视频。删除后不可恢复。
             </li>
             <li>
-              <strong>删除主题</strong>：不会删除任何收藏；主题下的条目会按你的选择移到另一个主题或移回「待整理」。
+              <strong>删除分类</strong>：不会删除任何收藏；分类下的条目会按你的选择移到另一个分类或移回「未归类」。
             </li>
             <li>
               <strong>移除转写服务 / 停用外部采集服务</strong>：只影响之后的访问与处理，不会删除已经收藏的条目、文字稿、评论快照与笔记。
@@ -1175,7 +1198,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               <span className="mcb-hint-text">{health?.tempDir?.path || '路径未知'}</span>
             </li>
             <li className="mcb-cap">
-              <span className="mcb-cap-label">模型（主题建议 / 标题提炼）</span>
+              <span className="mcb-cap-label">模型（分类建议 / 标题提炼）</span>
               <span className="mcb-chip" data-tone={health?.model?.status === 'ready' ? 'ok' : 'muted'}>
                 {health?.model?.status === 'ready' ? '可用' : '未就绪'}
               </span>

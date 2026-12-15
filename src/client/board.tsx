@@ -1,6 +1,6 @@
 /**
  * Board page: top bar (search + task/settings/add actions), library tree
- * (全部收藏 / 待整理 / 渠道 → 博主 → 主题), content area (filters, sort, list or
+ * (全部收藏 / 未归类 / 渠道 → 博主 → 分类), content area (filters, sort, list or
  * cover wall, search results, four distinct empty states) and the reading panel.
  * Settings replaces the board content inside the same main panel.
  */
@@ -17,12 +17,14 @@ import type {
   SearchMatch,
   SearchResponse,
   SortKey,
-  Theme,
+  Category,
+  Tag,
 } from '../types.js'
 import { AddDialog } from './add-dialog.js'
 import { boardServices, openNativeConversation } from './conversation.js'
 import { DetailPanel } from './detail.js'
 import { SettingsPage } from './settings.js'
+import { TagCenterOverview } from './tag-center.js'
 import { TasksDrawer } from './tasks.js'
 import { consumeBoardIntent, subscribeBoardIntent, type BoardNavIntent } from './nav.js'
 import {
@@ -31,12 +33,15 @@ import {
   IconCopy,
   IconFilter,
   IconGrid,
+  IconInbox,
   IconList,
   IconMenu,
   IconNote,
   IconPlus,
   IconSearch,
+  IconSidebar,
   IconStar,
+  IconTag,
   IconTasks,
 } from './icons.js'
 import {
@@ -64,7 +69,7 @@ import {
   scopePath,
   sortEntries,
   statusParts,
-  themeSort,
+  categorySort,
   toSearchScope,
   type EmptyKind,
   type MatchFocus,
@@ -80,7 +85,7 @@ import {
   Modal,
   PromptDialog,
   SuggestionRow,
-  ThemeChooserDialog,
+  CategoryChooserDialog,
   closeMenu as closeMenuSafely,
   type MenuItemDef,
 } from './ui.js'
@@ -92,6 +97,8 @@ const KEY = {
   scope: SESSION_PREFIX + 'scope',
   sort: SESSION_PREFIX + 'sort',
   view: SESSION_PREFIX + 'view',
+  navCollapsed: SESSION_PREFIX + 'navCollapsed',
+  sourceOpen: SESSION_PREFIX + 'sourceOpen',
 }
 
 function sessionStore(): Storage | null {
@@ -146,13 +153,24 @@ interface EntryCardProps {
   view: 'list' | 'wall'
   selected: boolean
   creatorName: string
-  themeName: string
+  categoryName: string
+  tagById: Map<string, Tag>
   suggestBusy: boolean
   onOpen: (entryId: string) => void
   onToggleStar: (entry: EntrySummary) => void
   onAdopt: (entry: EntrySummary) => void
   onRegenerate: (entry: EntrySummary) => void
-  onChangeTheme: (entry: EntrySummary) => void
+  onChangeCategory: (entry: EntrySummary) => void
+  onOpenTag: (tagId: string) => void
+}
+
+function tagPrefix(origins: string[]): string {
+  const caption = origins.includes('caption')
+  const ai = origins.includes('ai')
+  if (caption && ai) return '#✦'
+  if (caption) return '#'
+  if (ai) return '✦'
+  return ''
 }
 
 function EntryCard(props: EntryCardProps): React.ReactElement {
@@ -160,7 +178,7 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
   const title = entryTitle(entry)
   const parts = statusParts(entry)
   const collected = formatDate(entry.collectedAt)
-  const themeName = entry.themeId ? props.themeName : '待整理'
+  const categoryName = entry.categoryId ? props.categoryName : '未归类'
   const open = (): void => props.onOpen(entry.id)
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
@@ -197,9 +215,67 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
       busy={props.suggestBusy}
       onAdopt={() => props.onAdopt(entry)}
       onRegenerate={() => props.onRegenerate(entry)}
-      onChangeTheme={() => props.onChangeTheme(entry)}
+      onChangeCategory={() => props.onChangeCategory(entry)}
     />
   )
+  const categoryButton = (
+    <button
+      type="button"
+      className="mcb-catbtn"
+      aria-label={`更改分类（当前：${categoryName}）`}
+      title="更改分类"
+      onClick={(event) => {
+        event.stopPropagation()
+        props.onChangeCategory(entry)
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {categoryName} <span aria-hidden="true">⌄</span>
+    </button>
+  )
+  const maxTags = view === 'wall' ? 2 : 3
+  const resolvedTags = (entry.tags ?? []).flatMap((binding) => {
+      const tag = props.tagById.get(binding.tagId)
+      return tag === undefined ? [] : [{ tag, origins: binding.origins }]
+    })
+  const tagButtons = resolvedTags.slice(0, maxTags).map(({ tag, origins }) => (
+    <button
+      key={tag.id}
+      type="button"
+      className="mcb-tagchip"
+      data-source={origins.includes('ai') && origins.includes('caption') ? 'both' : origins.includes('ai') ? 'ai' : 'caption'}
+      aria-label={`${origins.includes('ai') ? 'AI 标签' : '话题标签'}：${tag.name}`}
+      title={origins.includes('ai') ? 'AI 生成 / 整理的内容标签' : '来自原始文案的话题标签'}
+      onClick={(event) => {
+        event.stopPropagation()
+        props.onOpenTag(tag.id)
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <span className="mcb-tagprefix" aria-hidden="true">{tagPrefix(origins)}</span>
+      {tag.name}
+    </button>
+  ))
+  const moreTags = resolvedTags.length > maxTags ? (
+    <button
+      type="button"
+      className="mcb-tagmore"
+      aria-label={`查看其余 ${resolvedTags.length - maxTags} 个标签`}
+      onClick={(event) => {
+        event.stopPropagation()
+        props.onOpen(entry.id)
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      +{resolvedTags.length - maxTags}
+    </button>
+  ) : null
+  const tagRow = resolvedTags.length > 0 ? (
+    <div className="mcb-tagrow">
+      {tagButtons}
+      {moreTags}
+    </div>
+  ) : null
 
   if (view === 'wall') {
     return (
@@ -219,8 +295,9 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
         <div className="mcb-cardmeta">
           <span>{props.creatorName}</span>
           <span className="mcb-dot">·</span>
-          <span>{themeName}</span>
+          {categoryButton}
         </div>
+        {tagRow}
         <div className="mcb-cardstatus">
           {parts.map((part) => (
             <span key={part.key} className="mcb-chip" data-tone={part.tone}>
@@ -258,10 +335,11 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
         <div className="mcb-cardmeta">
           <span>{props.creatorName}</span>
           <span className="mcb-dot">·</span>
-          <span>{themeName}</span>
+          {categoryButton}
           <span className="mcb-dot">·</span>
           <span>收藏于 {collected || '日期未知'}</span>
         </div>
+        {tagRow}
         <div className="mcb-cardstatus">
           {parts.map((part) => (
             <span key={part.key} className="mcb-chip" data-tone={part.tone}>
@@ -280,18 +358,18 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
 }
 
 // ---------------------------------------------------------------------------
-// Delete-theme dialog
+// Delete-category dialog
 // ---------------------------------------------------------------------------
 
-function DeleteThemeDialog(props: {
-  theme: Theme
+function DeleteCategoryDialog(props: {
+  category: Category
   count: number
-  siblings: Theme[]
+  siblings: Category[]
   onCancel: () => void
-  onConfirm: (moveTo: { kind: 'theme'; themeId: string } | { kind: 'unsorted' }) => Promise<void>
+  onConfirm: (moveTo: { kind: 'category'; categoryId: string } | { kind: 'uncategorized' } | undefined) => Promise<void>
 }): React.ReactElement {
-  const candidates = props.siblings.filter((theme) => theme.id !== props.theme.id)
-  const [choice, setChoice] = React.useState<'move' | 'unsorted' | null>(null)
+  const candidates = props.siblings.filter((category) => category.id !== props.category.id)
+  const [choice, setChoice] = React.useState<'move' | 'uncategorized' | null>(null)
   const [target, setTarget] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
@@ -301,13 +379,14 @@ function DeleteThemeDialog(props: {
       mountedRef.current = false
     }
   }, [])
-  const moveTo = choice === 'move' ? (target !== '' ? { kind: 'theme' as const, themeId: target } : null) : choice === 'unsorted' ? { kind: 'unsorted' as const } : null
+  const moveTo = choice === 'move' ? (target !== '' ? { kind: 'category' as const, categoryId: target } : null) : choice === 'uncategorized' ? { kind: 'uncategorized' as const } : null
   const confirm = async (): Promise<void> => {
-    if (!moveTo || busy) return
+    if (busy) return
+    if (props.count > 0 && !moveTo) return
     setBusy(true)
     setError('')
     try {
-      await props.onConfirm(moveTo)
+      await props.onConfirm(props.count > 0 ? (moveTo ?? undefined) : undefined)
     } catch (err) {
       if (mountedRef.current) {
         setError(errorMessage(err))
@@ -317,7 +396,7 @@ function DeleteThemeDialog(props: {
   }
   return (
     <Modal
-      title={`删除主题「${props.theme.name}」？`}
+      title={`删除分类「${props.category.name}」？`}
       onClose={props.onCancel}
       dismissable={!busy}
       size="sm"
@@ -326,16 +405,21 @@ function DeleteThemeDialog(props: {
           <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onCancel} disabled={busy} data-autofocus>
             取消
           </button>
-          <button type="button" className="mcb-btn mcb-btn-danger" onClick={() => void confirm()} disabled={busy || !moveTo}>
-            {busy ? '处理中…' : '删除主题'}
+          <button type="button" className="mcb-btn mcb-btn-danger" onClick={() => void confirm()} disabled={busy || (props.count > 0 && !moveTo)}>
+            {busy ? '处理中…' : '删除分类'}
           </button>
         </>
       }
     >
-      <p className="mcb-modal-desc">
-        这个主题下有 {props.count} 条收藏。删除主题不会删除这些收藏；请选择它们要移去哪里：
-      </p>
-      <div className="mcb-options" role="radiogroup" aria-label="删除主题后收藏的去处">
+      {props.count === 0 ? (
+        <p className="mcb-modal-desc">这是一个空分类。删除分类不会删除任何收藏，确认后会直接删除。</p>
+      ) : (
+        <p className="mcb-modal-desc">
+          这个分类下有 {props.count} 条收藏。删除分类不会删除这些收藏；请选择它们要移去哪里：
+        </p>
+      )}
+      {props.count > 0 ? (
+      <div className="mcb-options" role="radiogroup" aria-label="删除分类后收藏的去处">
         <button
           type="button"
           role="radio"
@@ -349,21 +433,21 @@ function DeleteThemeDialog(props: {
           }}
         >
           <span aria-hidden="true">{choice === 'move' ? '●' : '○'}</span>
-          <span className="mcb-option-name">移到另一个主题</span>
-          {candidates.length === 0 ? <span className="mcb-option-tag">这个博主没有其他主题</span> : null}
+          <span className="mcb-option-name">移到另一个分类</span>
+          {candidates.length === 0 ? <span className="mcb-option-tag">没有其他分类</span> : null}
         </button>
         {choice === 'move' && candidates.length > 0 ? (
           <select
             className="mcb-select"
-            aria-label="目标主题"
+            aria-label="目标分类"
             value={target}
             onChange={(event) => setTarget(event.target.value)}
             disabled={busy}
           >
-            <option value="">选择目标主题…</option>
-            {candidates.map((theme) => (
-              <option key={theme.id} value={theme.id}>
-                {theme.name}
+            <option value="">选择目标分类…</option>
+            {candidates.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
               </option>
             ))}
           </select>
@@ -371,19 +455,20 @@ function DeleteThemeDialog(props: {
         <button
           type="button"
           role="radio"
-          aria-checked={choice === 'unsorted'}
+          aria-checked={choice === 'uncategorized'}
           className="mcb-option"
-          data-selected={choice === 'unsorted' ? 'true' : undefined}
+          data-selected={choice === 'uncategorized' ? 'true' : undefined}
           disabled={busy}
           onClick={() => {
-            setChoice('unsorted')
+            setChoice('uncategorized')
             setError('')
           }}
         >
-          <span aria-hidden="true">{choice === 'unsorted' ? '●' : '○'}</span>
-          <span className="mcb-option-name">移回待整理</span>
+          <span aria-hidden="true">{choice === 'uncategorized' ? '●' : '○'}</span>
+          <span className="mcb-option-name">移入未归类</span>
         </button>
       </div>
+      ) : null}
       {error ? (
         <p className="mcb-error-text" role="alert">
           {error}
@@ -398,16 +483,14 @@ function DeleteThemeDialog(props: {
 // ---------------------------------------------------------------------------
 
 type BoardDialog =
-  | { kind: 'newTheme'; creatorId: string; creatorName: string }
-  | { kind: 'renameTheme'; themeId: string; currentName: string }
-  | { kind: 'deleteTheme'; theme: Theme }
+  | { kind: 'newCategory' }
+  | { kind: 'renameCategory'; categoryId: string; currentName: string }
+  | { kind: 'deleteCategory'; category: Category }
   | {
-      kind: 'changeTheme'
+      kind: 'changeCategory'
       entryId: string
       title: string
-      creatorId?: string
-      creatorName?: string
-      currentThemeId: string | null
+      currentCategoryId: string | null
     }
   | null
 
@@ -517,6 +600,12 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   })
   const [view, setView] = React.useState<'list' | 'wall'>(() => (readJson<string>(localStore(), KEY.view) === 'wall' ? 'wall' : 'list'))
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>(() => loadCollapsed())
+  const [navCollapsed, setNavCollapsed] = React.useState<boolean>(() => readJson<boolean>(localStore(), KEY.navCollapsed) === true)
+  const [sourceOpen, setSourceOpen] = React.useState<boolean>(() => readJson<boolean>(localStore(), KEY.sourceOpen) === true)
+  const [tagCenterOpen, setTagCenterOpen] = React.useState(false)
+  const [tagRange, setTagRange] = React.useState<CollectionScope>({ kind: 'all' })
+  const [selectedTagIds, setSelectedTagIds] = React.useState<string[]>([])
+  const [tagMatch, setTagMatch] = React.useState<'any' | 'all'>('any')
 
   React.useEffect(() => {
     writeJson(sessionStore(), KEY.scope, toSearchScope(scope))
@@ -530,6 +619,12 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   React.useEffect(() => {
     writeJson(localStore(), KEY.view, view)
   }, [view])
+  React.useEffect(() => {
+    writeJson(localStore(), KEY.navCollapsed, navCollapsed)
+  }, [navCollapsed])
+  React.useEffect(() => {
+    writeJson(localStore(), KEY.sourceOpen, sourceOpen)
+  }, [sourceOpen])
   React.useEffect(() => {
     writeJson(
       localStore(),
@@ -575,6 +670,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   const [dialog, setDialog] = React.useState<BoardDialog>(null)
   const [suggestBusyId, setSuggestBusyId] = React.useState<string | null>(null)
   const [helpOpen, setHelpOpen] = React.useState(false)
+  const [migrationOpen, setMigrationOpen] = React.useState(false)
 
   const notify = React.useCallback((kind: NoticeState['kind'], text: string): void => {
     noticeSeqRef.current += 1
@@ -679,26 +775,26 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
 
   // ---- derived tree data ----
   const creators = React.useMemo(() => (snapshot?.creators ?? []).slice().sort(creatorSort), [snapshot?.creators])
-  const themes = React.useMemo(() => (snapshot?.themes ?? []).slice().sort(themeSort), [snapshot?.themes])
-  const themeById = React.useMemo(() => {
-    const map = new Map<string, Theme>()
-    for (const theme of themes) map.set(theme.id, theme)
+  const categories = React.useMemo(() => (snapshot?.categories ?? []).slice().sort(categorySort), [snapshot?.categories])
+  const categoryById = React.useMemo(() => {
+    const map = new Map<string, Category>()
+    for (const category of categories) map.set(category.id, category)
     return map
-  }, [themes])
+  }, [categories])
   const creatorById = React.useMemo(() => {
     const map = new Map<string, Creator>()
     for (const creator of creators) map.set(creator.id, creator)
     return map
   }, [creators])
-  const themesByCreator = React.useMemo(() => {
-    const map = new Map<string, Theme[]>()
-    for (const theme of themes) {
-      const list = map.get(theme.creatorId)
-      if (list) list.push(theme)
-      else map.set(theme.creatorId, [theme])
-    }
+  const tags = React.useMemo(
+    () => (snapshot?.tags ?? []).slice().sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+    [snapshot?.tags],
+  )
+  const tagById = React.useMemo(() => {
+    const map = new Map<string, Tag>()
+    for (const tag of snapshot?.tags ?? []) map.set(tag.id, tag)
     return map
-  }, [themes])
+  }, [snapshot?.tags])
   const entryById = React.useMemo(() => {
     const map = new Map<string, EntrySummary>()
     for (const entry of snapshot?.entries ?? []) map.set(entry.id, entry)
@@ -717,18 +813,24 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     }
     const out: { platform: string; creators: Creator[]; count: number }[] = []
     for (const [platform, list] of map) {
-      const visible = list.filter(
-        (creator) => (snapshot?.counts?.byCreator?.[creator.id] ?? 0) > 0 || (themesByCreator.get(creator.id)?.length ?? 0) > 0,
-      )
+      const visible = list.filter((creator) => (snapshot?.counts?.byCreator?.[creator.id] ?? 0) > 0)
       const count = snapshot?.counts?.byChannel?.[platform] ?? 0
       if (count > 0 || visible.length > 0) out.push({ platform, creators: visible, count })
     }
     return out
-  }, [creators, snapshot?.counts, themesByCreator])
+  }, [creators, snapshot?.counts])
 
   // ---- derived view data ----
   const allEntries = React.useMemo(() => snapshot?.entries ?? [], [snapshot])
-  const scoped = React.useMemo(() => allEntries.filter((entry) => inScope(entry, scope)), [allEntries, scope])
+  const tagFilterScope = React.useMemo<CollectionScope>(
+    () => ({ kind: 'tag', tagIds: selectedTagIds, tagMatch, range: tagRange }),
+    [selectedTagIds, tagMatch, tagRange],
+  )
+  const tagBaseEntries = React.useMemo(() => allEntries.filter((entry) => inScope(entry, tagRange)), [allEntries, tagRange])
+  const scoped = React.useMemo(
+    () => allEntries.filter((entry) => inScope(entry, tagCenterOpen ? tagFilterScope : scope)),
+    [allEntries, scope, tagCenterOpen, tagFilterScope],
+  )
   const filterCount = countActiveFilters(filters)
   const filtersKey = JSON.stringify(filters)
   const filtered = React.useMemo(
@@ -737,10 +839,24 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     [scoped, filtersKey, sort],
   )
   const chips = filterChips(filters)
-  const scopeForSearch = React.useMemo(() => toSearchScope(scope), [scope])
-  const effectiveAll = searchAll || scope.kind === 'all'
-  const pathSegments = React.useMemo(() => scopePath(scope, creators, themes), [scope, creators, themes])
+  const scopeForSearch = React.useMemo(
+    () => (tagCenterOpen ? tagFilterScope : toSearchScope(scope)),
+    [tagCenterOpen, tagFilterScope, scope],
+  )
+  const effectiveAll = !tagCenterOpen && (searchAll || scope.kind === 'all')
+  const pathSegments = React.useMemo(
+    () => scopePath(scope, creators, categories, tags),
+    [scope, creators, categories, tags],
+  )
   const nodeName = pathSegments.length > 0 ? pathSegments[pathSegments.length - 1] : '全部收藏'
+  const searchScopeName = React.useMemo(() => {
+    if (!tagCenterOpen) return nodeName
+    const names = selectedTagIds
+      .map((id) => tagById.get(id)?.name)
+      .filter((name): name is string => name !== undefined)
+    const rangeName = scopeLabel(tagRange, creators, categories, tags)
+    return names.length > 0 ? `${rangeName} · 标签：${names.join('、')}` : rangeName
+  }, [tagCenterOpen, selectedTagIds, tagById, nodeName, tagRange, creators, categories, tags])
 
   // ---- search ----
   React.useEffect(() => {
@@ -806,7 +922,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     try {
       await api.adoptSuggestion(suggestion.id)
       await refresh()
-      notify('ok', '已采用主题建议')
+      notify('ok', '已采用分类建议')
     } catch (err) {
       notify('error', errorMessage(err))
     } finally {
@@ -820,7 +936,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     try {
       await api.regenerateSuggestion(entry.suggestion?.id ?? entry.id)
       await refresh()
-      notify('info', '已开始重新生成主题建议')
+      notify('info', '已开始重新生成分类建议')
     } catch (err) {
       notify('error', errorMessage(err))
     } finally {
@@ -828,15 +944,12 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     }
   }
 
-  const openChangeTheme = (entry: EntrySummary): void => {
-    const creator = entry.creatorId ? creatorById.get(entry.creatorId) : undefined
+  const openChangeCategory = (entry: EntrySummary): void => {
     setDialog({
-      kind: 'changeTheme',
+      kind: 'changeCategory',
       entryId: entry.id,
       title: entryTitle(entry),
-      creatorId: entry.creatorId,
-      creatorName: creator?.name ?? entry.authorName,
-      currentThemeId: entry.themeId,
+      currentCategoryId: entry.categoryId,
     })
   }
 
@@ -857,9 +970,9 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     }
   }
 
-  const moveTheme = async (theme: Theme, direction: -1 | 1): Promise<void> => {
-    const siblings = (themesByCreator.get(theme.creatorId) ?? []).slice().sort(themeSort)
-    const index = siblings.findIndex((item) => item.id === theme.id)
+  const moveCategory = async (category: Category, direction: -1 | 1): Promise<void> => {
+    const siblings = categories.slice().sort(categorySort)
+    const index = siblings.findIndex((item) => item.id === category.id)
     const target = index + direction
     if (index < 0 || target < 0 || target >= siblings.length) return
     const ordered = siblings.slice()
@@ -867,7 +980,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     ordered[index] = ordered[target]
     ordered[target] = tmp
     try {
-      await api.reorderThemes({ creatorId: theme.creatorId, orderedIds: ordered.map((item) => item.id) })
+      await api.reorderCategories({ orderedIds: ordered.map((item) => item.id) })
       await refresh()
     } catch (err) {
       notify('error', errorMessage(err))
@@ -878,11 +991,6 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     const siblings = creators.filter((item) => item.platform === creator.platform)
     const index = siblings.findIndex((item) => item.id === creator.id)
     return [
-      {
-        key: 'new-theme',
-        label: '新建主题…',
-        onSelect: () => setDialog({ kind: 'newTheme', creatorId: creator.id, creatorName: creator.name }),
-      },
       { key: 'up', label: '上移', disabled: index <= 0, onSelect: () => void moveCreator(creator, -1) },
       {
         key: 'down',
@@ -893,19 +1001,19 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     ]
   }
 
-  const themeMenu = (theme: Theme): MenuItemDef[] => {
-    const siblings = (themesByCreator.get(theme.creatorId) ?? []).slice().sort(themeSort)
-    const index = siblings.findIndex((item) => item.id === theme.id)
+  const categoryMenu = (category: Category): MenuItemDef[] => {
+    const siblings = categories.slice().sort(categorySort)
+    const index = siblings.findIndex((item) => item.id === category.id)
     return [
-      { key: 'rename', label: '重命名…', onSelect: () => setDialog({ kind: 'renameTheme', themeId: theme.id, currentName: theme.name }) },
-      { key: 'up', label: '上移', disabled: index <= 0, onSelect: () => void moveTheme(theme, -1) },
-      { key: 'down', label: '下移', disabled: index < 0 || index >= siblings.length - 1, onSelect: () => void moveTheme(theme, 1) },
+      { key: 'rename', label: '重命名…', onSelect: () => setDialog({ kind: 'renameCategory', categoryId: category.id, currentName: category.name }) },
+      { key: 'up', label: '上移', disabled: index <= 0, onSelect: () => void moveCategory(category, -1) },
+      { key: 'down', label: '下移', disabled: index < 0 || index >= siblings.length - 1, onSelect: () => void moveCategory(category, 1) },
       {
         key: 'delete',
-        label: '删除主题…',
+        label: '删除分类…',
         danger: true,
         separatorBefore: true,
-        onSelect: () => setDialog({ kind: 'deleteTheme', theme }),
+        onSelect: () => setDialog({ kind: 'deleteCategory', category }),
       },
     ]
   }
@@ -929,7 +1037,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     setAskBusy(true)
     setCardDialog(null)
     setCardCopy('idle')
-    const requestScope = toSearchScope(scope)
+    const requestScope = tagCenterOpen ? tagFilterScope : toSearchScope(scope)
     const services = boardServices(ctx)
     if (!services.sessions) {
       try {
@@ -977,7 +1085,42 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
 
   const selectScope = (next: CollectionScope): void => {
     setScope(toSearchScope(next))
+    setTagCenterOpen(false)
+    setSelectedTagIds([])
+    setTagMatch('any')
+    setSearchAll(false)
     setTreeOpen(false)
+  }
+
+  const enterTagCenterFromNav = (): void => {
+    setTagCenterOpen(true)
+    setTagRange({ kind: 'all' })
+    setSelectedTagIds([])
+    setTagMatch('any')
+    setSearchAll(false)
+    setTreeOpen(false)
+  }
+
+  const exitTagCenter = (): void => {
+    setTagCenterOpen(false)
+    setSelectedTagIds([])
+    setTagMatch('any')
+  }
+
+  const toggleSelectedTag = (tagId: string): void => {
+    setSelectedTagIds((prev) => (prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]))
+  }
+
+  const openTagFromCard = (tagId: string): void => {
+    if (tagCenterOpen) {
+      toggleSelectedTag(tagId)
+      return
+    }
+    setTagRange(toSearchScope(scope))
+    setSelectedTagIds([tagId])
+    setTagMatch('any')
+    setTagCenterOpen(true)
+    setSearchAll(false)
   }
 
   const clearFilters = (): void => {
@@ -991,6 +1134,36 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     setSearchAll(false)
   }
 
+  const dismissMigrationNotice = async (): Promise<void> => {
+    try {
+      await api.dismissMigration(true)
+      await refresh()
+    } catch (err) {
+      notify('error', errorMessage(err))
+    }
+  }
+
+  const mergeMigrationGroup = async (members: Array<{ categoryId: string; name: string }>, baseName: string): Promise<void> => {
+    if (members.length < 2) return
+    const target = members[0] as { categoryId: string; name: string }
+    try {
+      for (const member of members.slice(1)) {
+        await api.mergeCategories({ sourceId: member.categoryId, targetId: target.categoryId })
+      }
+      try {
+        await api.renameCategory({ id: target.categoryId, name: baseName })
+      } catch {
+        // The merge itself succeeded; an unrelated category may already own
+        // the base name, so the user can still rename the target manually.
+      }
+      await refresh()
+      notify('ok', `已合并同名分类为「${baseName}」`)
+    } catch (err) {
+      notify('error', errorMessage(err))
+      await refresh()
+    }
+  }
+
   // ---- empty state ----
   const emptyKind: EmptyKind | null = classifyEmpty({
     totalEntries: allEntries.length,
@@ -1001,11 +1174,47 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   })
 
   const renderEmpty = (kind: EmptyKind): React.ReactElement => {
+    if (tagCenterOpen && kind !== 'library') {
+      if (tagBaseEntries.length === 0) {
+        return (
+          <EmptyState
+            title="这个范围没有收藏"
+            desc="当前统计范围内还没有内容，切换范围或添加收藏后再查看标签。"
+            action={
+              <button type="button" className="mcb-btn mcb-btn-ghost" onClick={() => setTagRange({ kind: 'all' })}>
+                查看全部收藏
+              </button>
+            }
+          />
+        )
+      }
+      if (scoped.length === 0 && selectedTagIds.length > 0) {
+        const names = selectedTagIds.map((id) => tagById.get(id)?.name).filter((name): name is string => name !== undefined)
+        return (
+          <EmptyState
+            title="没有符合所选标签的内容"
+            desc={`当前范围内没有${tagMatch === 'all' ? '同时包含' : '包含任一'}「${names.join('」「')}」的收藏。`}
+            action={
+              <button
+                type="button"
+                className="mcb-btn mcb-btn-primary"
+                onClick={() => {
+                  setSelectedTagIds([])
+                  setTagMatch('any')
+                }}
+              >
+                清除标签条件
+              </button>
+            }
+          />
+        )
+      }
+    }
     if (kind === 'library') {
       return (
         <EmptyState
           title="把收藏变成能读、能搜、能用的资料库"
-          desc="粘贴一条抖音分享链接：收藏看板会保存链接、生成文字稿与主题建议，还能搜索、记笔记、归类，或让 DSH 用它分析。"
+          desc="粘贴一条抖音分享链接：收藏看板会保存链接、生成文字稿与分类建议，还能搜索、记笔记、归类、整理标签，或让 DSH 用它分析。"
           action={
             <>
               <button type="button" className="mcb-btn mcb-btn-primary" onClick={() => setAddOpen(true)}>
@@ -1021,16 +1230,16 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     }
     if (kind === 'category') {
       const desc =
-        scope.kind === 'unsorted'
-          ? '没有待整理的收藏——每条收藏都已经有了主题。'
-          : scope.kind === 'theme'
-            ? '这个主题下还没有收藏。可以在卡片或详情里用「改主题」把收藏移进来。'
+        scope.kind === 'uncategorized'
+          ? '没有未归类的收藏——每条收藏都已经有了分类。'
+          : scope.kind === 'category'
+            ? '这个分类下还没有收藏。可以在卡片或详情里用「更改分类」把收藏移进来。'
             : scope.kind === 'creator'
               ? '这位博主还没有收藏，或者内容都在其他分类里。'
               : '这个分类下还没有收藏。'
       return (
         <EmptyState
-          title="这个分类没有内容"
+          title="这个范围没有内容"
           desc={desc}
           action={
             <>
@@ -1051,7 +1260,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       return (
         <EmptyState
           title="没有符合筛选条件的内容"
-          desc={`当前有 ${filterCount} 个筛选条件，这个分类里没有同时满足它们的收藏（分类内共 ${scoped.length} 条）。筛选在切换分类时会保留。`}
+          desc={`当前有 ${filterCount} 个筛选条件，这个范围里没有同时满足它们的收藏（范围内共 ${scoped.length} 条）。筛选在切换范围时会保留。`}
           action={
             <>
               <button type="button" className="mcb-btn mcb-btn-primary" onClick={clearFilters}>
@@ -1067,7 +1276,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
 
   // ---- search results ----
   const renderSearch = (): React.ReactElement => {
-    const scopeText = effectiveAll ? '全部收藏' : `「${nodeName}」`
+    const scopeText = effectiveAll ? '全部收藏' : `「${searchScopeName}」`
     if (searchState.error) {
       return (
         <div className="mcb-callout" data-tone="error">
@@ -1079,7 +1288,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
             <button type="button" className="mcb-btn mcb-btn-sm" onClick={() => setSearchNonce((n) => n + 1)}>
               重试
             </button>
-            {scope.kind !== 'all' && !effectiveAll ? (
+            {!tagCenterOpen && scope.kind !== 'all' && !effectiveAll ? (
               <button type="button" className="mcb-btn mcb-btn-sm" onClick={() => setSearchAll(true)}>
                 搜索全部收藏
               </button>
@@ -1096,13 +1305,13 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       return (
         <EmptyState
           title={`没有找到「${query}」`}
-          desc={`已在${scopeText}中搜索标题、博主、主题、文字稿、笔记与已采集的热门评论。${filterCount > 0 ? `当前还启用了 ${filterCount} 个筛选条件，可能排除了部分结果。` : ''}`}
+          desc={`已在${scopeText}中搜索标题、博主、分类、标签、文字稿、笔记与已采集的热门评论。${filterCount > 0 ? `当前还启用了 ${filterCount} 个筛选条件，可能排除了部分结果。` : ''}`}
           action={
             <>
               <button type="button" className="mcb-btn mcb-btn-primary" onClick={clearSearch}>
                 清除搜索
               </button>
-              {scope.kind !== 'all' && !effectiveAll ? (
+              {!tagCenterOpen && scope.kind !== 'all' && !effectiveAll ? (
                 <button type="button" className="mcb-btn" onClick={() => setSearchAll(true)}>
                   搜索全部收藏
                 </button>
@@ -1142,7 +1351,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                   ? [
                       platformLabel(summary.platform),
                       creatorById.get(summary.creatorId ?? '')?.name ?? summary.authorName ?? '未知博主',
-                      summary.themeId ? (themeById.get(summary.themeId)?.name ?? '未知主题') : '待整理',
+                      summary.categoryId ? (categoryById.get(summary.categoryId)?.name ?? '未知分类') : '未归类',
                     ].join(' › ')
                   : ''
             return (
@@ -1193,8 +1402,10 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         return '摘要'
       case 'creator':
         return '博主'
-      case 'theme':
-        return '主题'
+      case 'category':
+        return '分类'
+      case 'tag':
+        return '标签'
       case 'transcript':
         return '文字稿'
       case 'note':
@@ -1338,14 +1549,24 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
   }
 
   const taskCount = attentionCount(snapshot)
-  const headerCount = filterCount > 0 ? filtered.length : scopeCount(scope, snapshot.counts) || scoped.length
-  const selectedCreatorId =
-    scope.kind === 'creator'
-      ? scope.creatorId
-      : scope.kind === 'theme'
-        ? (scope.creatorId ?? (scope.themeId ? themeById.get(scope.themeId)?.creatorId : undefined))
-        : undefined
-  const selectedCreator = selectedCreatorId ? creatorById.get(selectedCreatorId) : undefined
+  const headerCount = filterCount > 0 ? filtered.length : tagCenterOpen ? scoped.length : scopeCount(scope, snapshot.counts) || scoped.length
+  const tagRangeOptions: Array<{ key: string; label: string; scope: CollectionScope }> = [
+    { key: 'all', label: '全部收藏', scope: { kind: 'all' } },
+    { key: 'uncategorized', label: '未归类', scope: { kind: 'uncategorized' } },
+    ...categories.map((category) => ({
+      key: 'category:' + category.id,
+      label: category.name,
+      scope: { kind: 'category', categoryId: category.id } as CollectionScope,
+    })),
+  ]
+  for (const channel of channels) {
+    tagRangeOptions.push({ key: 'channel:' + channel.platform, label: platformLabel(channel.platform), scope: { kind: 'channel', platform: channel.platform } })
+    for (const creator of channel.creators) {
+      tagRangeOptions.push({ key: 'creator:' + creator.id, label: `${platformLabel(creator.platform)} › ${creator.name}`, scope: { kind: 'creator', creatorId: creator.id } })
+    }
+  }
+  const normalizedTagRange = toSearchScope(tagRange)
+  const tagRangeKey = tagRangeOptions.find((option) => sameScope(option.scope, normalizedTagRange))?.key ?? 'all'
 
   if (settingsOpen) {
     return (
@@ -1374,11 +1595,23 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         <button
           type="button"
           className="mcb-iconbtn mcb-tree-toggle"
-          aria-label="打开分类树"
-          title="打开分类树"
+          aria-label="打开目录"
+          title="打开目录"
           onClick={() => setTreeOpen((value) => !value)}
         >
           <IconMenu />
+        </button>
+        <button
+          type="button"
+          className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-nav-toggle"
+          aria-expanded={!navCollapsed}
+          aria-controls="mcb-library-nav"
+          aria-label={navCollapsed ? '展开目录' : '收起目录'}
+          title={navCollapsed ? '展开目录' : '收起目录'}
+          onClick={() => setNavCollapsed((value) => !value)}
+        >
+          <IconSidebar size={14} opened={!navCollapsed} />
+          <span>{navCollapsed ? '展开目录' : '收起目录'}</span>
         </button>
         <h1 className="mcb-title">收藏看板</h1>
         <div className="mcb-searchwrap">
@@ -1391,7 +1624,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               className="mcb-search"
               type="search"
               value={searchInput}
-              placeholder="搜索标题、文字稿、笔记、评论…（⌘K / Ctrl+K）"
+              placeholder="搜索标题、分类、标签、文字稿、笔记、评论…（⌘K / Ctrl+K）"
               aria-label="搜索收藏"
               onChange={(event) => {
                 const value = event.target.value
@@ -1430,12 +1663,12 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               effectiveAll ? (
                 <span>正在搜索全部收藏</span>
               ) : (
-                <span>在「{nodeName}」中搜索</span>
+                <span>在「{searchScopeName}」中搜索</span>
               )
             ) : (
-              <span>搜索标题、博主、主题、文字稿、笔记与已采集的评论</span>
+              <span>搜索标题、博主、分类、标签、文字稿、笔记与已采集的评论</span>
             )}
-            {scope.kind !== 'all' ? (
+            {!tagCenterOpen && scope.kind !== 'all' ? (
               <button
                 type="button"
                 className="mcb-linkbtn"
@@ -1457,7 +1690,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
           >
             <IconTasks size={14} /> 任务 {taskCount}
           </button>
-          <button type="button" className="mcb-btn" onClick={() => void askCollection()} disabled={askBusy} title="针对当前分类范围打开一段 DSH 原生对话">
+          <button type="button" className="mcb-btn" onClick={() => void askCollection()} disabled={askBusy} title="针对当前范围或标签打开一段 DSH 原生对话">
             {askBusy ? '正在打开…' : '问这份收藏'}
           </button>
           <button type="button" className="mcb-btn" onClick={() => openSettings('collection')}>
@@ -1478,114 +1711,196 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         </div>
       ) : null}
 
-      <div className="mcb-main" data-detail={selectedId ? 'open' : 'closed'}>
-        <aside className="mcb-tree" data-open={treeOpen ? 'true' : 'false'} aria-label="资料库分类">
-          <div
-            className="mcb-tree-row"
-            role="treeitem"
-            aria-selected={sameScope(scope, { kind: 'all' })}
-            aria-level={1}
-            tabIndex={0}
-            data-depth={0}
-            data-selected={sameScope(scope, { kind: 'all' }) ? 'true' : undefined}
-            data-node="all"
+      {snapshot.migration !== undefined && snapshot.migration.dismissed !== true ? (
+        <div className="mcb-notice mcb-migration-note" role="status">
+          <span className="mcb-notice-text">
+            整理结构已升级：{snapshot.migration.categoriesMigrated} 个旧分类已转为全局分类；已从原始文案提取 {snapshot.migration.hashtagsExtracted} 个话题标签。
+            {snapshot.migration.duplicateGroups.length > 0
+              ? `发现 ${snapshot.migration.duplicateGroups.length} 组同名分类，已保留为带原博主标识的独立分类，可在迁移详情里决定是否合并。`
+              : ''}
+          </span>
+          <span className="mcb-notice-actions">
+            <button type="button" className="mcb-btn mcb-btn-sm" onClick={() => setMigrationOpen(true)}>
+              查看迁移详情
+            </button>
+            <button type="button" className="mcb-linkbtn" onClick={() => void dismissMigrationNotice()}>
+              知道了
+            </button>
+          </span>
+        </div>
+      ) : null}
+
+      <div className="mcb-main" data-detail={selectedId ? 'open' : 'closed'} data-nav-collapsed={navCollapsed ? 'true' : 'false'}>
+        <aside id="mcb-library-nav" className="mcb-tree" data-open={treeOpen ? 'true' : 'false'} aria-label="收藏目录">
+          <div className="mcb-tree-section">浏览</div>
+          <button
+            type="button"
+            className="mcb-tree-row mcb-navrow"
+            data-selected={!tagCenterOpen && sameScope(scope, { kind: 'all' }) ? 'true' : undefined}
+            aria-current={!tagCenterOpen && sameScope(scope, { kind: 'all' }) ? 'page' : undefined}
             onClick={() => selectScope({ kind: 'all' })}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) return
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                selectScope({ kind: 'all' })
-              }
-            }}
           >
             <span className="mcb-tree-name">全部收藏</span>
             <span className="mcb-tree-count">{snapshot.counts?.all ?? allEntries.length}</span>
+          </button>
+          <button
+            type="button"
+            className="mcb-tree-row mcb-navrow"
+            data-selected={tagCenterOpen ? 'true' : undefined}
+            aria-current={tagCenterOpen ? 'page' : undefined}
+            onClick={enterTagCenterFromNav}
+          >
+            <IconTag size={13} />
+            <span className="mcb-tree-name">标签中心</span>
+          </button>
+
+          <div className="mcb-tree-heading">
+            <span className="mcb-tree-section">分类</span>
+            <button
+              type="button"
+              className="mcb-iconbtn mcb-tree-add"
+              aria-label="新建分类"
+              title="新建分类"
+              onClick={() => setDialog({ kind: 'newCategory' })}
+            >
+              <IconPlus size={13} />
+            </button>
           </div>
           <div
-            className="mcb-tree-row"
-            role="treeitem"
-            aria-selected={sameScope(scope, { kind: 'unsorted' })}
-            aria-level={1}
+            role="button"
             tabIndex={0}
-            data-depth={0}
-            data-selected={sameScope(scope, { kind: 'unsorted' }) ? 'true' : undefined}
-            data-node="unsorted"
-            onClick={() => selectScope({ kind: 'unsorted' })}
+            className="mcb-tree-row mcb-tree-system"
+            aria-selected={!tagCenterOpen && sameScope(scope, { kind: 'uncategorized' })}
+            data-selected={!tagCenterOpen && sameScope(scope, { kind: 'uncategorized' }) ? 'true' : undefined}
+            data-node="uncategorized"
+            onClick={() => selectScope({ kind: 'uncategorized' })}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault()
-                selectScope({ kind: 'unsorted' })
+                selectScope({ kind: 'uncategorized' })
               }
             }}
           >
-            <span className="mcb-tree-name">待整理</span>
-            <span className="mcb-tree-count">{snapshot.counts?.unsorted ?? 0}</span>
+            <IconInbox size={13} />
+            <span className="mcb-tree-name">未归类</span>
+            <button
+              type="button"
+              className="mcb-tree-info"
+              aria-label="未归类是什么？"
+              title="还没有选择分类的收藏。给一条收藏选好分类后，它就会离开这里。"
+              onClick={(event) => {
+                event.stopPropagation()
+                notify('info', '未归类是还没有选择分类的收藏。打开卡片上的分类按钮选好分类后，它就会离开这里。')
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              ⓘ
+            </button>
+            <span className="mcb-tree-count">{snapshot.counts?.uncategorized ?? 0}</span>
           </div>
+          {categories.map((category) => {
+            const categoryScope: CollectionScope = { kind: 'category', categoryId: category.id }
+            return (
+              <div
+                key={category.id}
+                className="mcb-tree-row"
+                role="button"
+                tabIndex={0}
+                aria-selected={!tagCenterOpen && sameScope(scope, categoryScope)}
+                data-selected={!tagCenterOpen && sameScope(scope, categoryScope) ? 'true' : undefined}
+                data-node={'category:' + category.id}
+                onClick={() => selectScope(categoryScope)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    selectScope(categoryScope)
+                  }
+                }}
+              >
+                <span className="mcb-tree-spacer" />
+                <span className="mcb-tree-name">{category.name}</span>
+                <span className="mcb-tree-count">{snapshot.counts?.byCategory?.[category.id] ?? 0}</span>
+                <MenuTrigger
+                  label="…"
+                  menuLabel={`分类「${category.name}」的操作`}
+                  className="mcb-iconbtn mcb-tree-more"
+                  items={categoryMenu(category)}
+                />
+              </div>
+            )
+          })}
+          {categories.length === 0 ? <div className="mcb-tree-empty">还没有分类。新建分类后，在卡片上点分类名即可移入。</div> : null}
 
-          {channels.length === 0 ? (
-            <div className="mcb-tree-empty">还没有渠道内容。添加第一条收藏后，渠道、博主与主题会出现在这里。</div>
-          ) : null}
-
-          <div role="tree" aria-label="渠道、博主与主题">
-            {channels.map((channel) => {
-              const channelKey = 'channel:' + channel.platform
-              const channelCollapsed = collapsed[channelKey] === true
-              const channelScope: CollectionScope = { kind: 'channel', platform: channel.platform }
-              return (
-                <React.Fragment key={channel.platform}>
-                  <div
-                    className="mcb-tree-row"
-                    role="treeitem"
-                    aria-expanded={!channelCollapsed}
-                    aria-selected={sameScope(scope, channelScope)}
-                    aria-level={1}
-                    tabIndex={0}
-                    data-depth={0}
-                    data-selected={sameScope(scope, channelScope) ? 'true' : undefined}
-                    data-node={'channel:' + channel.platform}
-                    onClick={() => selectScope(channelScope)}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        selectScope(channelScope)
-                      }
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="mcb-tree-caret"
-                      data-open={channelCollapsed ? 'false' : 'true'}
-                      aria-label={channelCollapsed ? `展开 ${platformLabel(channel.platform)}` : `折叠 ${platformLabel(channel.platform)}`}
-                      title={channelCollapsed ? '展开' : '折叠'}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        setCollapsed((prev) => ({ ...prev, [channelKey]: !channelCollapsed }))
+          <button
+            type="button"
+            className="mcb-tree-section mcb-tree-group"
+            aria-expanded={sourceOpen}
+            onClick={() => setSourceOpen((value) => !value)}
+          >
+            <span>来源</span>
+            <span className="mcb-tree-group-caret" aria-hidden="true">{sourceOpen ? '⌃' : '⌄'}</span>
+          </button>
+          {sourceOpen ? (
+            <div role="group" aria-label="来源">
+              {channels.length === 0 ? (
+                <div className="mcb-tree-empty">还没有来源内容。添加收藏后，平台和博主会出现在这里。</div>
+              ) : null}
+              {channels.map((channel) => {
+                const channelKey = 'channel:' + channel.platform
+                const channelCollapsed = collapsed[channelKey] === true
+                const channelScope: CollectionScope = { kind: 'channel', platform: channel.platform }
+                return (
+                  <React.Fragment key={channel.platform}>
+                    <div
+                      className="mcb-tree-row"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={!channelCollapsed}
+                      aria-selected={!tagCenterOpen && sameScope(scope, channelScope)}
+                      data-selected={!tagCenterOpen && sameScope(scope, channelScope) ? 'true' : undefined}
+                      data-node={'channel:' + channel.platform}
+                      onClick={() => selectScope(channelScope)}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          selectScope(channelScope)
+                        }
                       }}
                     >
-                      ›
-                    </button>
-                    <span className="mcb-tree-name">{platformLabel(channel.platform)}</span>
-                    <span className="mcb-tree-count">{channel.count}</span>
-                  </div>
-                  {!channelCollapsed
-                    ? channel.creators.map((creator) => {
-                        const creatorKey = 'creator:' + creator.id
-                        const creatorCollapsed = collapsed[creatorKey] === true
-                        const creatorScope: CollectionScope = { kind: 'creator', creatorId: creator.id }
-                        const creatorThemes = themesByCreator.get(creator.id) ?? []
-                        return (
-                          <React.Fragment key={creator.id}>
+                      <button
+                        type="button"
+                        className="mcb-tree-caret"
+                        data-open={channelCollapsed ? 'false' : 'true'}
+                        aria-label={channelCollapsed ? `展开 ${platformLabel(channel.platform)}` : `折叠 ${platformLabel(channel.platform)}`}
+                        title={channelCollapsed ? '展开' : '折叠'}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setCollapsed((prev) => ({ ...prev, [channelKey]: !channelCollapsed }))
+                        }}
+                      >
+                        ›
+                      </button>
+                      <span className="mcb-tree-name">{platformLabel(channel.platform)}</span>
+                      <span className="mcb-tree-count">{channel.count}</span>
+                    </div>
+                    {!channelCollapsed
+                      ? channel.creators.map((creator) => {
+                          const creatorKey = 'creator:' + creator.id
+                          const creatorCollapsed = collapsed[creatorKey] === true
+                          const creatorScope: CollectionScope = { kind: 'creator', creatorId: creator.id }
+                          return (
                             <div
+                              key={creator.id}
                               className="mcb-tree-row"
-                              role="treeitem"
-                              aria-expanded={!creatorCollapsed}
-                              aria-selected={sameScope(scope, creatorScope)}
-                              aria-level={2}
+                              role="button"
                               tabIndex={0}
+                              aria-expanded={!creatorCollapsed}
+                              aria-selected={!tagCenterOpen && sameScope(scope, creatorScope)}
                               data-depth={1}
-                              data-selected={sameScope(scope, creatorScope) ? 'true' : undefined}
+                              data-selected={!tagCenterOpen && sameScope(scope, creatorScope) ? 'true' : undefined}
                               data-node={'creator:' + creator.id}
                               onClick={() => selectScope(creatorScope)}
                               onKeyDown={(event) => {
@@ -1618,50 +1933,14 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                                 items={creatorMenu(creator)}
                               />
                             </div>
-                            {!creatorCollapsed
-                              ? creatorThemes.map((theme) => {
-                                  const themeScope: CollectionScope = { kind: 'theme', creatorId: creator.id, themeId: theme.id }
-                                  return (
-                                    <div
-                                      key={theme.id}
-                                      className="mcb-tree-row"
-                                      role="treeitem"
-                                      aria-selected={sameScope(scope, themeScope)}
-                                      aria-level={3}
-                                      tabIndex={0}
-                                      data-depth={2}
-                                      data-selected={sameScope(scope, themeScope) ? 'true' : undefined}
-                                      data-node={'theme:' + theme.id}
-                                      onClick={() => selectScope(themeScope)}
-                                      onKeyDown={(event) => {
-                                        if (event.target !== event.currentTarget) return
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                          event.preventDefault()
-                                          selectScope(themeScope)
-                                        }
-                                      }}
-                                    >
-                                      <span className="mcb-tree-spacer" />
-                                      <span className="mcb-tree-name">{theme.name}</span>
-                                      <span className="mcb-tree-count">{snapshot.counts?.byTheme?.[theme.id] ?? 0}</span>
-                                      <MenuTrigger
-                                        label="…"
-                                        menuLabel={`主题「${theme.name}」的操作`}
-                                        className="mcb-iconbtn mcb-tree-more"
-                                        items={themeMenu(theme)}
-                                      />
-                                    </div>
-                                  )
-                                })
-                              : null}
-                          </React.Fragment>
-                        )
-                      })
-                    : null}
-                </React.Fragment>
-              )
-            })}
-          </div>
+                          )
+                        })
+                      : null}
+                  </React.Fragment>
+                )
+              })}
+            </div>
+          ) : null}
         </aside>
         {treeOpen ? (
           <button type="button" className="mcb-tree-scrim" aria-label="关闭分类树" onClick={() => setTreeOpen(false)} />
@@ -1672,31 +1951,40 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
             renderSearch()
           ) : (
             <React.Fragment>
-              <div className="mcb-content-head">
-                <div className="mcb-crumb">
-                  <span className="mcb-crumb-name">{pathSegments.join(' › ')}</span>
-                  <span className="mcb-crumb-count">
-                    {headerCount} 条{filterCount > 0 ? '（已筛选）' : ''}
-                  </span>
-                </div>
-                <div className="mcb-headactions">
-                  {selectedCreatorId ? (
-                    <button
-                      type="button"
-                      className="mcb-btn mcb-btn-sm"
-                      onClick={() =>
-                        setDialog({
-                          kind: 'newTheme',
-                          creatorId: selectedCreatorId,
-                          creatorName: selectedCreator?.name ?? '这位博主',
-                        })
-                      }
-                    >
-                      <IconPlus size={13} /> 新建主题
+              {tagCenterOpen ? (
+                <TagCenterOverview
+                  tags={tags}
+                  baseEntries={tagBaseEntries}
+                  selectedTagIds={selectedTagIds}
+                  match={tagMatch}
+                  rangeKey={tagRangeKey}
+                  rangeLabel={scopeLabel(tagRange, creators, categories, tags)}
+                  rangeOptions={tagRangeOptions}
+                  filteredCount={filtered.length}
+                  onRangeChange={(next) => setTagRange(toSearchScope(next))}
+                  onToggleTag={toggleSelectedTag}
+                  onClearTags={() => {
+                    setSelectedTagIds([])
+                    setTagMatch('any')
+                  }}
+                  onMatchChange={setTagMatch}
+                  onExit={exitTagCenter}
+                />
+              ) : (
+                <div className="mcb-content-head">
+                  <div className="mcb-crumb">
+                    <span className="mcb-crumb-name">{pathSegments.join(' › ')}</span>
+                    <span className="mcb-crumb-count">
+                      {headerCount} 条{filterCount > 0 ? '（已筛选）' : ''}
+                    </span>
+                  </div>
+                  <div className="mcb-headactions">
+                    <button type="button" className="mcb-btn mcb-btn-sm" onClick={() => setDialog({ kind: 'newCategory' })}>
+                      <IconPlus size={13} /> 新建分类
                     </button>
-                  ) : null}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="mcb-toolbar">
                 <button
@@ -1785,13 +2073,15 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                         view="list"
                         selected={selectedId === entry.id}
                         creatorName={creatorById.get(entry.creatorId ?? '')?.name ?? entry.authorName ?? '未知博主'}
-                        themeName={entry.themeId ? (themeById.get(entry.themeId)?.name ?? '未知主题') : '待整理'}
+                        categoryName={entry.categoryId ? (categoryById.get(entry.categoryId)?.name ?? '未知分类') : '未归类'}
+                        tagById={tagById}
                         suggestBusy={suggestBusyId === entry.id}
                         onOpen={(id) => openEntry(id)}
                         onToggleStar={(item) => void toggleStar(item)}
                         onAdopt={(item) => void adoptSuggestion(item)}
                         onRegenerate={(item) => void regenerateSuggestion(item)}
-                        onChangeTheme={openChangeTheme}
+                        onChangeCategory={openChangeCategory}
+                        onOpenTag={openTagFromCard}
                       />
                     </li>
                   ))}
@@ -1805,13 +2095,15 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                       view="wall"
                       selected={selectedId === entry.id}
                       creatorName={creatorById.get(entry.creatorId ?? '')?.name ?? entry.authorName ?? '未知博主'}
-                      themeName={entry.themeId ? (themeById.get(entry.themeId)?.name ?? '未知主题') : '待整理'}
+                      categoryName={entry.categoryId ? (categoryById.get(entry.categoryId)?.name ?? '未知分类') : '未归类'}
+                      tagById={tagById}
                       suggestBusy={suggestBusyId === entry.id}
                       onOpen={(id) => openEntry(id)}
                       onToggleStar={(item) => void toggleStar(item)}
                       onAdopt={(item) => void adoptSuggestion(item)}
                       onRegenerate={(item) => void regenerateSuggestion(item)}
-                      onChangeTheme={openChangeTheme}
+                      onChangeCategory={openChangeCategory}
+                      onOpenTag={openTagFromCard}
                     />
                   ))}
                 </div>
@@ -1849,7 +2141,9 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               onChanged={refresh}
               refreshToken={snapshot.revision ?? 0}
               notify={notify}
-              themes={themes}
+              categories={categories}
+              tags={tags}
+              modelAvailable={snapshot.health?.model?.status === 'ready'}
             />
           </React.Fragment>
         ) : null}
@@ -1973,67 +2267,118 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         </Modal>
       ) : null}
 
-      {dialog?.kind === 'newTheme' ? (
+      {migrationOpen && snapshot.migration !== undefined ? (
+        <Modal
+          title="整理结构已升级"
+          onClose={() => setMigrationOpen(false)}
+          size="md"
+          footer={
+            <button type="button" className="mcb-btn mcb-btn-ghost" onClick={() => setMigrationOpen(false)} data-autofocus>
+              关闭
+            </button>
+          }
+        >
+          <p className="mcb-modal-desc">
+            原来的 {snapshot.migration.categoriesMigrated} 个博主分类已转为全局分类；旧未归类条目保留为“未归类”的明确决定，不会自动重新建议分类。
+            已从原始文案中提取 {snapshot.migration.hashtagsExtracted} 个话题标签（词表新增 {snapshot.migration.tagsCreated} 个标签）。AI 内容标签不会在升级时静默调用模型。
+          </p>
+          {snapshot.migration.duplicateGroups.length > 0 ? (
+            <div className="mcb-migration-groups">
+              <h4>同名分类</h4>
+              <p className="mcb-hint-text">迁移不会自动合并同名分类。确认成员和影响范围后，才会合并为一个全局分类；也可以不合并，保留带来源标识的独立分类。</p>
+              {snapshot.migration.duplicateGroups.map((group) => (
+                <div className="mcb-migration-group" key={group.baseName + group.members.map((member) => member.categoryId).join(',')}>
+                  <div className="mcb-migration-group-name">{group.baseName}</div>
+                  <ul className="mcb-bullets">
+                    {group.members.map((member) => (
+                      <li key={member.categoryId}>
+                        {member.name}
+                        {member.creatorName ? `（原博主：${member.creatorName}）` : ''} · {member.entryCount} 条
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    className="mcb-btn mcb-btn-sm"
+                    onClick={() => void mergeMigrationGroup(group.members, group.baseName)}
+                  >
+                    合并这组同名分类为「{group.baseName}」
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mcb-hint-text">没有待确认的同名分类。</p>
+          )}
+          {snapshot.migration.backupPath ? (
+            <p className="mcb-hint-text">升级前备份：{snapshot.migration.backupPath}</p>
+          ) : null}
+        </Modal>
+      ) : null}
+
+      {dialog?.kind === 'newCategory' ? (
         <PromptDialog
-          title="新建主题"
-          label={`主题名称（博主：${dialog.creatorName}）`}
+          title="新建分类"
+          label="分类名称"
           placeholder="例如：商业观察"
-          confirmText="新建主题"
-          description="同一博主下同名主题会合并为一个；不同博主的同名主题相互独立。"
+          confirmText="新建分类"
+          description="分类属于整个收藏库；同名分类会复用已有项。创建后可把任意收藏移入。"
           onCancel={() => setDialog(null)}
           onSubmit={async (name) => {
-            const res = await api.createTheme({ creatorId: dialog.creatorId, name })
+            const res = await api.createCategory({ name })
             await refresh()
             setDialog(null)
-            if (res.theme?.id) setScope({ kind: 'theme', creatorId: dialog.creatorId, themeId: res.theme.id })
-            notify('ok', `已新建主题「${res.theme?.name ?? name}」`)
+            if (res.category?.id) {
+              setScope({ kind: 'category', categoryId: res.category.id })
+              setTagCenterOpen(false)
+            }
+            notify('ok', `已新建分类「${res.category?.name ?? name}」`)
           }}
         />
       ) : null}
 
-      {dialog?.kind === 'renameTheme' ? (
+      {dialog?.kind === 'renameCategory' ? (
         <PromptDialog
-          title="重命名主题"
-          label="主题名称"
+          title="重命名分类"
+          label="分类名称"
           initialValue={dialog.currentName}
           confirmText="保存名称"
-          description="重命名立即作用于这个主题下的所有条目。"
+          description="重命名立即作用于这个分类下的所有条目；不能改成与其他分类相同的名称。"
           onCancel={() => setDialog(null)}
           onSubmit={async (name) => {
-            await api.renameTheme({ id: dialog.themeId, name })
+            await api.renameCategory({ id: dialog.categoryId, name })
             await refresh()
             setDialog(null)
-            notify('ok', '主题已重命名')
+            notify('ok', '分类已重命名')
           }}
         />
       ) : null}
 
-      {dialog?.kind === 'deleteTheme' ? (
-        <DeleteThemeDialog
-          theme={dialog.theme}
-          count={snapshot.counts?.byTheme?.[dialog.theme.id] ?? scoped.filter((entry) => entry.themeId === dialog.theme.id).length}
-          siblings={themesByCreator.get(dialog.theme.creatorId) ?? []}
+      {dialog?.kind === 'deleteCategory' ? (
+        <DeleteCategoryDialog
+          category={dialog.category}
+          count={snapshot.counts?.byCategory?.[dialog.category.id] ?? scoped.filter((entry) => entry.categoryId === dialog.category.id).length}
+          siblings={categories}
           onCancel={() => setDialog(null)}
           onConfirm={async (moveTo) => {
-            await api.deleteTheme({ id: dialog.theme.id, moveTo })
+            await api.deleteCategory({ id: dialog.category.id, ...(moveTo !== undefined ? { moveTo } : {}) })
             await refresh()
             setScope((prev) =>
-              prev.kind === 'theme' && prev.themeId === dialog.theme.id ? { kind: 'creator', creatorId: dialog.theme.creatorId } : prev,
+              prev.kind === 'category' && prev.categoryId === dialog.category.id ? { kind: 'all' } : prev,
             )
+            setTagRange((prev) => (prev.kind === 'category' && prev.categoryId === dialog.category.id ? { kind: 'all' } : prev))
             setDialog(null)
-            notify('ok', `已删除主题「${dialog.theme.name}」，收藏未被删除`)
+            notify('ok', `已删除分类「${dialog.category.name}」，收藏未被删除`)
           }}
         />
       ) : null}
 
-      {dialog?.kind === 'changeTheme' ? (
-        <ThemeChooserDialog
+      {dialog?.kind === 'changeCategory' ? (
+        <CategoryChooserDialog
           entryId={dialog.entryId}
           entryTitle={dialog.title}
-          creatorId={dialog.creatorId}
-          creatorName={dialog.creatorName}
-          currentThemeId={dialog.currentThemeId}
-          themes={dialog.creatorId ? (themesByCreator.get(dialog.creatorId) ?? []) : []}
+          currentCategoryId={dialog.currentCategoryId}
+          categories={categories}
           api={api}
           onClose={() => setDialog(null)}
           onChanged={async () => {

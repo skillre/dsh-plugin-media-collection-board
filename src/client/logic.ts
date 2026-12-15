@@ -22,8 +22,9 @@ import type {
   SortKey,
   StatusFilter,
   TaskRecord,
-  Theme,
-  ThemeSuggestion,
+  Category,
+  CategorySuggestion,
+  Tag,
   TranscriptParagraph,
   TranscriptState,
   TranscriptView,
@@ -124,6 +125,8 @@ export function hasActiveWork(snapshot: Pick<LibrarySnapshot, 'tasks' | 'entries
     const s = e.status
     return (
       e.presentation?.status === 'generating' ||
+      e.tagState?.status === 'queued' ||
+      e.tagState?.status === 'running' ||
       s?.transcript === 'queued' ||
       s?.transcript === 'running' ||
       s?.comments === 'queued' ||
@@ -139,17 +142,23 @@ export function hasActiveWork(snapshot: Pick<LibrarySnapshot, 'tasks' | 'entries
 export function toSearchScope(scope: CollectionScope | null | undefined): CollectionScope {
   if (!scope) return { kind: 'all' }
   switch (scope.kind) {
-    case 'unsorted':
-      return { kind: 'unsorted' }
+    case 'uncategorized':
+      return { kind: 'uncategorized' }
     case 'channel':
       return scope.platform ? { kind: 'channel', platform: scope.platform } : { kind: 'channel' }
     case 'creator':
       return scope.creatorId ? { kind: 'creator', creatorId: scope.creatorId } : { kind: 'creator' }
-    case 'theme':
+    case 'category':
       return {
-        kind: 'theme',
-        ...(scope.creatorId ? { creatorId: scope.creatorId } : {}),
-        ...(scope.themeId ? { themeId: scope.themeId } : {}),
+        kind: 'category',
+        ...(scope.categoryId ? { categoryId: scope.categoryId } : {}),
+      }
+    case 'tag':
+      return {
+        kind: 'tag',
+        tagIds: Array.isArray(scope.tagIds) ? scope.tagIds.filter((id) => typeof id === 'string' && id !== '') : [],
+        tagMatch: scope.tagMatch === 'all' ? 'all' : 'any',
+        range: toSearchScope(scope.range?.kind === 'tag' ? { kind: 'all' } : scope.range),
       }
     case 'all':
     default:
@@ -166,7 +175,7 @@ export function sameScope(a: CollectionScope | null | undefined, b: CollectionSc
 }
 
 /** Stable tree ordering: explicit order first, then creation time, then name. */
-export function themeSort(a: Theme, b: Theme): number {
+export function categorySort(a: Category, b: Category): number {
   const ao = typeof a.order === 'number' ? a.order : 0
   const bo = typeof b.order === 'number' ? b.order : 0
   if (ao !== bo) return ao - bo
@@ -199,23 +208,26 @@ export function platformLabel(platform: string | undefined): string {
 export function scopePath(
   scope: CollectionScope | null | undefined,
   creators: readonly Creator[] = [],
-  themes: readonly Theme[] = [],
+  categories: readonly Category[] = [],
+  tags: readonly Tag[] = [],
 ): string[] {
   const s = scope ?? { kind: 'all' }
-  if (s.kind === 'unsorted') return ['待整理']
+  if (s.kind === 'uncategorized') return ['未归类']
   if (s.kind === 'channel') return [platformLabel(s.platform)]
   if (s.kind === 'creator') {
     const creator = creators.find((c) => c.id === s.creatorId)
     return creator ? [platformLabel(creator.platform), creator.name] : ['未知博主']
   }
-  if (s.kind === 'theme') {
-    const theme = themes.find((t) => t.id === s.themeId)
-    const creator = creators.find((c) => c.id === (s.creatorId ?? theme?.creatorId))
-    const path: string[] = []
-    path.push(platformLabel(creator?.platform))
-    path.push(creator?.name ?? '未知博主')
-    path.push(theme?.name ?? '未知主题')
-    return path
+  if (s.kind === 'category') {
+    const category = categories.find((t) => t.id === s.categoryId)
+    return [category?.name ?? '未知分类']
+  }
+  if (s.kind === 'tag') {
+    const base = s.range !== undefined ? scopePath(s.range, creators, categories, tags) : ['全部收藏']
+    const names = (s.tagIds ?? [])
+      .map((id) => tags.find((tag) => tag.id === id)?.name)
+      .filter((name): name is string => name !== undefined)
+    return names.length > 0 ? [...base, `标签：${names.join('、')}`] : base
   }
   return ['全部收藏']
 }
@@ -223,19 +235,27 @@ export function scopePath(
 export function scopeLabel(
   scope: CollectionScope | null | undefined,
   creators: readonly Creator[] = [],
-  themes: readonly Theme[] = [],
+  categories: readonly Category[] = [],
+  tags: readonly Tag[] = [],
 ): string {
-  return scopePath(scope, creators, themes).join(' › ')
+  return scopePath(scope, creators, categories, tags).join(' › ')
 }
 
 export function scopeCount(scope: CollectionScope | null | undefined, counts: LibrarySnapshot['counts'] | undefined): number {
   const s = scope ?? { kind: 'all' }
   if (!counts) return 0
   if (s.kind === 'all') return counts.all ?? 0
-  if (s.kind === 'unsorted') return counts.unsorted ?? 0
+  if (s.kind === 'uncategorized') return counts.uncategorized ?? 0
   if (s.kind === 'channel') return (s.platform && counts.byChannel?.[s.platform]) || 0
   if (s.kind === 'creator') return (s.creatorId && counts.byCreator?.[s.creatorId]) || 0
-  if (s.kind === 'theme') return (s.themeId && counts.byTheme?.[s.themeId]) || 0
+  if (s.kind === 'category') return (s.categoryId && counts.byCategory?.[s.categoryId]) || 0
+  if (s.kind === 'tag') {
+    if ((s.range === undefined || s.range.kind === 'all') && (s.tagMatch ?? 'any') === 'any' && (s.tagIds?.length ?? 0) === 1) {
+      const id = s.tagIds?.[0]
+      return id !== undefined ? counts.byTag?.[id] ?? 0 : 0
+    }
+    return 0
+  }
   return 0
 }
 
@@ -243,10 +263,17 @@ export function scopeCount(scope: CollectionScope | null | undefined, counts: Li
 export function inScope(entry: EntrySummary, scope: CollectionScope | null | undefined): boolean {
   const s = scope ?? { kind: 'all' }
   if (s.kind === 'all') return true
-  if (s.kind === 'unsorted') return entry.themeId === null
+  if (s.kind === 'uncategorized') return entry.categoryId === null
   if (s.kind === 'channel') return entry.platform === s.platform
   if (s.kind === 'creator') return entry.creatorId === s.creatorId
-  if (s.kind === 'theme') return entry.themeId === s.themeId
+  if (s.kind === 'category') return entry.categoryId === s.categoryId
+  if (s.kind === 'tag') {
+    if (s.range !== undefined && !inScope(entry, s.range)) return false
+    const ids = s.tagIds ?? []
+    if (ids.length === 0) return true
+    const own = new Set(entry.tags.map((binding) => binding.tagId))
+    return s.tagMatch === 'all' ? ids.every((id) => own.has(id)) : ids.some((id) => own.has(id))
+  }
   return true
 }
 
@@ -398,14 +425,21 @@ export function normalizeFilters(input: unknown): EntryFilters {
 export function normalizeScope(input: unknown): CollectionScope {
   if (!input || typeof input !== 'object') return { kind: 'all' }
   const o = input as Record<string, unknown>
-  if (o.kind === 'unsorted') return { kind: 'unsorted' }
+  if (o.kind === 'uncategorized') return { kind: 'uncategorized' }
   if (o.kind === 'channel' && typeof o.platform === 'string') return { kind: 'channel', platform: o.platform }
   if (o.kind === 'creator' && typeof o.creatorId === 'string') return { kind: 'creator', creatorId: o.creatorId }
-  if (o.kind === 'theme' && typeof o.themeId === 'string') {
+  if (o.kind === 'category' && typeof o.categoryId === 'string') {
     return {
-      kind: 'theme',
-      themeId: o.themeId,
-      ...(typeof o.creatorId === 'string' ? { creatorId: o.creatorId } : {}),
+      kind: 'category',
+      categoryId: o.categoryId,
+    }
+  }
+  if (o.kind === 'tag' && Array.isArray(o.tagIds)) {
+    return {
+      kind: 'tag',
+      tagIds: o.tagIds.filter((id): id is string => typeof id === 'string' && id !== ''),
+      tagMatch: o.tagMatch === 'all' ? 'all' : 'any',
+      range: normalizeScope(o.range),
     }
   }
   return { kind: 'all' }
@@ -490,8 +524,10 @@ export function fieldLabel(field: SearchField): string {
       return '摘要'
     case 'creator':
       return '博主'
-    case 'theme':
-      return '主题'
+    case 'category':
+      return '分类'
+    case 'tag':
+      return '标签'
     case 'transcript':
       return '文字稿'
     case 'note':
@@ -542,16 +578,16 @@ export interface SuggestionView {
 }
 
 /** One-line suggestion state for cards and the detail header. */
-export function suggestionView(suggestion: ThemeSuggestion | null | undefined): SuggestionView | null {
+export function suggestionView(suggestion: CategorySuggestion | null | undefined): SuggestionView | null {
   if (!suggestion) return null
   const candidate = suggestion.candidate
   switch (suggestion.status) {
     case 'generating':
-      return { text: '正在想主题…', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
+      return { text: '正在想分类…', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
     case 'ready': {
       if (candidate?.kind === 'existing') {
         return {
-          text: `主题建议：${candidate.themeName ?? '已有主题'}`,
+          text: `分类建议：${candidate.categoryName ?? '已有分类'}`,
           tone: 'ready',
           canAdopt: true,
           canRegenerate: false,
@@ -560,7 +596,7 @@ export function suggestionView(suggestion: ThemeSuggestion | null | undefined): 
       }
       if (candidate?.kind === 'new') {
         return {
-          text: `建议新主题：${candidate.name ?? '未命名主题'}`,
+          text: `建议新分类：${candidate.name ?? '未命名分类'}`,
           tone: 'ready',
           canAdopt: true,
           canRegenerate: false,
@@ -572,7 +608,7 @@ export function suggestionView(suggestion: ThemeSuggestion | null | undefined): 
     case 'stale':
       return { text: '文字稿变了，旧建议已过期', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'failed':
-      return { text: '暂时没有主题建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '暂时没有分类建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'none':
       return { text: '暂时没有建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'dismissed':
@@ -768,8 +804,9 @@ export function lastAttemptAt(task: TaskRecord): string | undefined {
 export interface MarkdownExtras {
   note?: string
   creatorName?: string
-  themeName?: string
+  categoryName?: string
   sourceLabel?: string
+  tags?: { name: string; origins: string[] }[]
 }
 
 export function latestCommentSnapshot(detail: Pick<EntryDetail, 'entry'>): CommentSnapshot | undefined {
@@ -785,8 +822,11 @@ export function buildEntryMarkdown(detail: EntryDetail, extras: MarkdownExtras =
   lines.push(`- 平台：${platformLabel(entry.platform)}`)
   const author = entry.authorName || detail.creator?.name || extras.creatorName || '未知博主'
   lines.push(`- 博主：${author}`)
-  const themeName = detail.theme?.name ?? extras.themeName
-  lines.push(`- 主题：${themeName ? themeName : '待整理'}`)
+  const categoryName = detail.category?.name ?? extras.categoryName
+  lines.push(`- 分类：${categoryName ? categoryName : '未归类'}`)
+  if (extras.tags !== undefined && extras.tags.length > 0) {
+    lines.push(`- 标签：${extras.tags.map((tag) => `${tag.origins.includes('ai') ? 'AI ' : ''}${tag.origins.includes('caption') ? '#' : ''}${tag.name}`).join('、')}`)
+  }
   if (entry.publishedAt && formatDate(entry.publishedAt)) lines.push(`- 发布时间：${formatDate(entry.publishedAt)}`)
   if (typeof entry.durationSeconds === 'number') lines.push(`- 时长：${formatDuration(entry.durationSeconds)}`)
   lines.push(`- 收藏时间：${formatDateTime(entry.collectedAt) || entry.collectedAt}`)

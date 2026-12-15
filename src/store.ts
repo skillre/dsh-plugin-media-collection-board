@@ -23,12 +23,15 @@ import type {
   Creator,
   Entry,
   MaintenanceState,
+  MigrationReport,
   Settings,
   TaskRecord,
-  Theme,
-  ThemeSuggestion,
+  Category,
+  CategorySuggestion,
+  Tag,
   TranscriptView,
 } from './types.js'
+import { migrateV1ToV2 } from './migrate.js'
 
 export interface LibraryData {
   schemaVersion: number
@@ -37,7 +40,8 @@ export interface LibraryData {
   updatedAt: string
   entries: Entry[]
   creators: Creator[]
-  themes: Theme[]
+  categories: Category[]
+  tags: Tag[]
   tasks: TaskRecord[]
   conversations: ConversationLink[]
   settings: Settings
@@ -52,6 +56,7 @@ export interface LibraryData {
   }[]
   /** Short notes about recovered corruption etc., surfaced in health. */
   warnings: string[]
+  migrationReport?: MigrationReport
 }
 
 export interface StoreOptions {
@@ -68,6 +73,7 @@ export interface CredentialRefMigration {
 export function defaultSettings(): Settings {
   return {
     autoSuggest: true,
+    autoTag: true,
     autoPresentation: true,
     suggestionModel: { mode: 'follow-default' },
     transcription: {
@@ -97,7 +103,8 @@ export function emptyLibrary(now: string = new Date().toISOString()): LibraryDat
     updatedAt: now,
     entries: [],
     creators: [],
-    themes: [],
+    categories: [],
+    tags: [],
     tasks: [],
     conversations: [],
     settings: defaultSettings(),
@@ -144,10 +151,12 @@ export class LibraryStore {
     await mkdir(join(options.dataDir, 'tmp'), { recursive: true })
     let data: LibraryData | undefined
     let warnings: string[] = []
+    let loadedVersion = 0
     const now = options.now?.() ?? new Date().toISOString()
     try {
       const raw = await readFile(join(options.dataDir, 'library.json'), 'utf8')
       const parsed: unknown = JSON.parse(raw)
+      if (isRecord(parsed) && typeof parsed.schemaVersion === 'number') loadedVersion = parsed.schemaVersion
       data = normalizeLoaded(parsed, now)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -166,6 +175,24 @@ export class LibraryStore {
         data = emptyLibrary(now)
         data.warnings = warnings
         await writeJsonAtomic(join(options.dataDir, 'library.json'), data)
+      }
+    }
+    if (loadedVersion === 1 && data.migrationReport !== undefined) {
+      const backupDir = join(options.dataDir, 'backups')
+      const stamp = `${now.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 6)}`
+      const backupPath = join(backupDir, `library.pre-v2-${stamp}.json`)
+      try {
+        await mkdir(backupDir, { recursive: true })
+        await copyFile(join(options.dataDir, 'library.json'), backupPath)
+        data.migrationReport.backupPath = backupPath
+        data.revision += 1
+        data.updatedAt = now
+        await writeJsonAtomic(join(options.dataDir, 'library.json'), data)
+      } catch (error) {
+        throw new StoreError(
+          `资料库升级前备份失败，已保留原文件并停止写入：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        )
       }
     }
     const credentialRefMigrations = migrateStoredCredentialRefs(data)
@@ -196,9 +223,12 @@ export class LibraryStore {
     const libraryPath = join(options.dataDir, 'library.json')
     const now = options.now?.() ?? new Date().toISOString()
     let data: LibraryData
+    let loadedVersion = 0
     try {
       const raw = readFileSync(libraryPath, 'utf8')
-      data = normalizeLoaded(JSON.parse(raw) as unknown, now)
+      const parsed: unknown = JSON.parse(raw)
+      if (isRecord(parsed) && typeof parsed.schemaVersion === 'number') loadedVersion = parsed.schemaVersion
+      data = normalizeLoaded(parsed, now)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code
       if (code === 'ENOENT') {
@@ -231,6 +261,24 @@ export class LibraryStore {
             /* ignore */
           }
         }
+      }
+    }
+    if (loadedVersion === 1 && data.migrationReport !== undefined) {
+      const backupDir = join(options.dataDir, 'backups')
+      const stamp = `${now.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 6)}`
+      const backupPath = join(backupDir, `library.pre-v2-${stamp}.json`)
+      try {
+        mkdirSync(backupDir, { recursive: true })
+        copyFileSync(libraryPath, backupPath)
+        data.migrationReport.backupPath = backupPath
+        data.revision += 1
+        data.updatedAt = now
+        writeJsonSyncAtomic(libraryPath, data)
+      } catch (error) {
+        throw new StoreError(
+          `资料库升级前备份失败，已保留原文件并停止写入：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        )
       }
     }
     const credentialRefMigrations = migrateStoredCredentialRefs(data)
@@ -446,29 +494,40 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
       `library.json 的版本 ${String(parsed.schemaVersion)} 比当前插件支持的 ${LIBRARY_SCHEMA_VERSION} 更新，已拒绝加载以免破坏数据。`,
     )
   }
-  const base = emptyLibrary(typeof parsed.createdAt === 'string' ? parsed.createdAt : now)
-  const settings = isRecord(parsed.settings) ? parsed.settings : {}
+  const migrated = parsed.schemaVersion === 1
+    ? (migrateV1ToV2(parsed as unknown as Record<string, unknown>, now) as unknown as Record<string, unknown>)
+    : parsed
+  const base = emptyLibrary(typeof migrated.createdAt === 'string' ? migrated.createdAt : now)
+  const settings = isRecord(migrated.settings) ? migrated.settings : {}
   const transcription = isRecord(settings.transcription) ? settings.transcription : {}
   const suggestionModel = isRecord(settings.suggestionModel) ? settings.suggestionModel : {}
   const collection = isRecord(settings.collection) ? settings.collection : {}
+  const entries = asArray<Entry>(migrated.entries).map((entry) => ({
+    ...entry,
+    tags: Array.isArray(entry.tags) ? entry.tags : [],
+    removedTags: Array.isArray(entry.removedTags) ? entry.removedTags : [],
+  }))
   return {
-    ...(parsed as unknown as LibraryData),
+    ...(migrated as unknown as LibraryData),
     schemaVersion: LIBRARY_SCHEMA_VERSION,
-    revision: typeof parsed.revision === 'number' ? parsed.revision : 0,
+    revision: typeof migrated.revision === 'number' ? migrated.revision : 0,
     createdAt: base.createdAt,
-    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : now,
-    entries: asArray<Entry>(parsed.entries),
-    creators: asArray<Creator>(parsed.creators),
-    themes: asArray<Theme>(parsed.themes),
-    tasks: asArray<TaskRecord>(parsed.tasks),
-    conversations: asArray<ConversationLink>(parsed.conversations),
-    completedImports: asArray(parsed.completedImports),
-    warnings: asArray<string>(parsed.warnings),
-    maintenance: isRecord(parsed.maintenance)
-      ? ({ leftoverCount: 0, ...(parsed.maintenance as object) } as MaintenanceState)
+    updatedAt: typeof migrated.updatedAt === 'string' ? migrated.updatedAt : now,
+    entries,
+    creators: asArray<Creator>(migrated.creators),
+    categories: asArray<Category>(migrated.categories),
+    tags: asArray<Tag>(migrated.tags),
+    tasks: asArray<TaskRecord>(migrated.tasks),
+    conversations: asArray<ConversationLink>(migrated.conversations),
+    completedImports: asArray(migrated.completedImports),
+    warnings: asArray<string>(migrated.warnings),
+    ...(isRecord(migrated.migrationReport) ? { migrationReport: migrated.migrationReport as unknown as MigrationReport } : {}),
+    maintenance: isRecord(migrated.maintenance)
+      ? ({ leftoverCount: 0, ...(migrated.maintenance as object) } as MaintenanceState)
       : { leftoverCount: 0 },
     settings: {
       autoSuggest: typeof settings.autoSuggest === 'boolean' ? settings.autoSuggest : base.settings.autoSuggest,
+      autoTag: typeof settings.autoTag === 'boolean' ? settings.autoTag : base.settings.autoTag,
       autoPresentation:
         typeof settings.autoPresentation === 'boolean' ? settings.autoPresentation : base.settings.autoPresentation,
       suggestionModel:
@@ -495,10 +554,10 @@ export function latestTranscript(entry: Pick<Entry, 'transcript'>): TranscriptVi
   return entry.transcript
 }
 
-export function findTheme(data: LibraryData, themeId: string): Theme | undefined {
-  return data.themes.find((theme) => theme.id === themeId)
+export function findCategory(data: LibraryData, categoryId: string): Category | undefined {
+  return data.categories.find((category) => category.id === categoryId)
 }
 
-export function findSuggestion(entry: Entry): ThemeSuggestion | undefined {
+export function findSuggestion(entry: Entry): CategorySuggestion | undefined {
   return entry.suggestion
 }

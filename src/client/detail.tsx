@@ -1,12 +1,12 @@
 /**
  * Reading panel: header (title / meta / actions), the three reading tabs
  * (transcript, top comments, my notes with autosave), related native DSH
- * conversations, and the theme / delete dialogs.
+ * conversations, and the category / delete dialogs.
  */
 import React from 'react'
 import type { ClientContext } from './contracts.js'
 import type { CollectionApi } from './api.js'
-import type { CommentsState, ConversationLink, EntryDetail, Failure, SearchField, Theme, ThemeSuggestion } from '../types.js'
+import type { CommentsState, ConversationLink, EntryDetail, Failure, SearchField, Category, CategorySuggestion, Tag } from '../types.js'
 import { boardServices, openNativeConversation } from './conversation.js'
 import {
   IconArrowLeft,
@@ -40,10 +40,10 @@ import {
   type SettingsGroupId,
 } from './logic.js'
 import { activePresentation, needsPresentation, textLength } from '../presentation.js'
-import { ConfirmDialog, HighlightedText, MenuTrigger, SuggestionRow, ThemeChooserDialog, type MenuItemDef } from './ui.js'
+import { ConfirmDialog, HighlightedText, MenuTrigger, SuggestionRow, CategoryChooserDialog, type MenuItemDef } from './ui.js'
 
 type TabId = 'transcript' | 'comments' | 'notes'
-type RefreshPart = 'info' | 'transcript' | 'comments' | 'suggest'
+type RefreshPart = 'info' | 'transcript' | 'tags' | 'comments' | 'suggest'
 
 export interface DetailPanelProps {
   api: CollectionApi
@@ -59,7 +59,9 @@ export interface DetailPanelProps {
   onChanged: () => void | Promise<void>
   refreshToken: number
   notify: (kind: 'ok' | 'error' | 'info', text: string) => void
-  themes: Theme[]
+  categories: Category[]
+  tags: Tag[]
+  modelAvailable?: boolean
 }
 
 function sortConversations(list: readonly ConversationLink[]): ConversationLink[] {
@@ -72,8 +74,17 @@ function sortConversations(list: readonly ConversationLink[]): ConversationLink[
     })
 }
 
+function tagOriginPrefix(kinds: string[]): string {
+  const caption = kinds.includes('caption')
+  const ai = kinds.includes('ai')
+  if (caption && ai) return '#✦'
+  if (caption) return '#'
+  if (ai) return '✦'
+  return ''
+}
+
 export function DetailPanel(props: DetailPanelProps): React.ReactElement {
-  const { api, ctx, entryId, focusHint, expanded, onClose, onDeleted, onOpenSettings, onChanged, refreshToken, themes } = props
+  const { api, ctx, entryId, focusHint, expanded, onClose, onDeleted, onOpenSettings, onChanged, refreshToken, categories, tags } = props
 
   const [detail, setDetail] = React.useState<EntryDetail | null>(null)
   const [phase, setPhase] = React.useState<'loading' | 'ready' | 'missing' | 'error'>('loading')
@@ -86,6 +97,9 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   const [rawOpen, setRawOpen] = React.useState(false)
   const [presentationBusy, setPresentationBusy] = React.useState(false)
   const [presentationError, setPresentationError] = React.useState('')
+  const [tagActionBusy, setTagActionBusy] = React.useState(false)
+  const [tagBusyId, setTagBusyId] = React.useState<string | null>(null)
+  const [removedTagsOpen, setRemovedTagsOpen] = React.useState(false)
 
   // ---- notes autosave ----
   const [draft, setDraft] = React.useState('')
@@ -104,7 +118,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   const [actionError, setActionError] = React.useState('')
   const [suggestBusy, setSuggestBusy] = React.useState(false)
   const [starBusy, setStarBusy] = React.useState(false)
-  const [themeOpen, setThemeOpen] = React.useState(false)
+  const [categoryOpen, setCategoryOpen] = React.useState(false)
   const [deleteOpen, setDeleteOpen] = React.useState(false)
   const [deleteBusy, setDeleteBusy] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState('')
@@ -148,7 +162,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       setActionError('')
       setSuggestBusy(false)
       setStarBusy(false)
-      setThemeOpen(false)
+      setCategoryOpen(false)
       setDeleteOpen(false)
       setDeleteError('')
       setDeleteBusy(false)
@@ -356,7 +370,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       await api.adoptSuggestion(suggestion.id)
       await onChanged()
       reload()
-      props.notify('ok', '已采用主题建议')
+      props.notify('ok', '已采用分类建议')
     } catch (err) {
       setActionError(errorMessage(err))
     } finally {
@@ -373,7 +387,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       await api.regenerateSuggestion(id)
       await onChanged()
       reload()
-      props.notify('ok', '已开始重新生成主题建议')
+      props.notify('ok', '已开始重新生成分类建议')
     } catch (err) {
       setActionError(errorMessage(err))
     } finally {
@@ -460,11 +474,16 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
 
   const copyMarkdown = async (): Promise<void> => {
     if (!detail) return
+    const extraTags = (entry?.tags ?? []).flatMap((binding) => {
+      const tag = tags.find((item) => item.id === binding.tagId)
+      return tag === undefined ? [] : [{ name: tag.name, origins: binding.origins.map((origin) => origin.kind) }]
+    })
     const md = buildEntryMarkdown(detail, {
       note: draftRef.current,
       creatorName: detail.creator?.name,
-      themeName: detail.theme?.name,
+      categoryName: detail.category?.name ?? (entry?.categoryId === null ? '未归类' : undefined),
       sourceLabel: entry?.transcript ? transcriptSourceLabel(entry.transcript) : undefined,
+      tags: extraTags,
     })
     const ok = await copyText(md)
     setMarkdownState(ok ? 'ok' : 'error')
@@ -571,15 +590,75 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
     setFallbackCopy(ok ? 'ok' : 'error')
   }
 
+  // ---- tag actions ----
+  const removeTag = async (tagId: string): Promise<void> => {
+    if (!entry || tagActionBusy) return
+    setTagActionBusy(true)
+    setTagBusyId(tagId)
+    try {
+      await api.removeEntryTag(entry.id, tagId)
+      await props.onChanged()
+      reload()
+      props.notify('ok', '已从这条收藏移除标签（可在「已移除」中恢复）')
+    } catch (err) {
+      props.notify('error', errorMessage(err))
+    } finally {
+      setTagActionBusy(false)
+      setTagBusyId(null)
+    }
+  }
+
+  const restoreTag = async (tagId: string): Promise<void> => {
+    if (!entry || tagActionBusy) return
+    setTagActionBusy(true)
+    setTagBusyId(tagId)
+    try {
+      await api.restoreEntryTag(entry.id, tagId)
+      await props.onChanged()
+      reload()
+      props.notify('ok', '已恢复标签')
+    } catch (err) {
+      props.notify('error', errorMessage(err))
+    } finally {
+      setTagActionBusy(false)
+      setTagBusyId(null)
+    }
+  }
+
+  const regenerateTags = async (): Promise<void> => {
+    if (!entry || tagActionBusy) return
+    setTagActionBusy(true)
+    try {
+      await api.regenerateEntryTags(entry.id)
+      await props.onChanged()
+      reload()
+      props.notify('info', '已开始重新整理 AI 标签')
+    } catch (err) {
+      props.notify('error', errorMessage(err))
+      reload()
+    } finally {
+      setTagActionBusy(false)
+    }
+  }
+
   // ---- derived data for rendering ----
-  const themePath = entry ? (detail?.theme?.name ?? '待整理') : ''
-  const creatorId = entry?.creatorId ?? detail?.creator?.id ?? detail?.theme?.creatorId
-  const creatorThemes = creatorId ? themes.filter((theme) => theme.creatorId === creatorId) : []
+  const categoryPath = entry ? (detail?.category?.name ?? '未归类') : ''
   const metaBits: React.ReactNode[] = []
   if (entry) {
     metaBits.push(<span key="platform">{platformLabel(entry.platform)}</span>)
     metaBits.push(<span key="author">{detail?.creator?.name ?? entry.authorName ?? '未知博主'}</span>)
-    metaBits.push(<span key="theme">{themePath}</span>)
+    metaBits.push(
+      <button
+        key="category"
+        type="button"
+        className="mcb-inlinebtn"
+        onClick={() => setCategoryOpen(true)}
+        title="更改分类"
+        aria-label={`更改分类（当前：${categoryPath}）`}
+      >
+        {categoryPath} ⌄
+      </button>,
+    )
     if (entry.publishedAt && formatDate(entry.publishedAt)) metaBits.push(<span key="published">发布 {formatDate(entry.publishedAt)}</span>)
     if (typeof entry.durationSeconds === 'number' && formatDuration(entry.durationSeconds)) {
       metaBits.push(<span key="duration">时长 {formatDuration(entry.durationSeconds)}</span>)
@@ -595,18 +674,129 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   const captionDiffers = rawTitle !== '' && rawTitle !== shownTitle
   const presentation = entry?.presentation
 
+  const tagState = entry?.tagState
+  const activeTagItems = (entry?.tags ?? []).flatMap((binding) => {
+    const tag = tags.find((item) => item.id === binding.tagId)
+    if (tag === undefined) return []
+    return [{ tag, origins: [...new Set(binding.origins.map((origin) => origin.kind))], evidence: binding.origins.find((origin) => origin.kind === 'ai' && origin.evidence !== undefined)?.evidence }]
+  })
+  const removedTagItems = (entry?.removedTags ?? []).flatMap((item) => {
+    const tag = tags.find((candidate) => candidate.id === item.tagId)
+    return tag === undefined ? [] : [{ tag, origins: [...new Set(item.origins.map((origin) => origin.kind))] }]
+  })
+  const transcriptReady = entry?.transcript?.state === 'ready' && (entry.transcript.text ?? '').trim() !== ''
+  let tagEmptyText = '还没有标签。'
+  if (transcriptReady && (tagState === undefined || tagState.status === 'stale')) {
+    tagEmptyText = tagState?.status === 'stale' ? '文字稿已更新，旧 AI 标签待刷新。' : '还没有生成 AI 标签，可以点「重新生成」。'
+  } else if (tagState?.status === 'waiting-transcript') {
+    tagEmptyText = '文字稿就绪后会自动整理 AI 标签；话题标签仍可从原始文案中提取。'
+  } else if (tagState?.status === 'blocked-transcript') {
+    tagEmptyText = '文字稿暂不可用，无法整理 AI 标签。可先到「文字稿」页查看原因并重试。'
+  } else if (tagState?.status === 'queued' || tagState?.status === 'running') {
+    tagEmptyText = '正在整理 AI 标签…'
+  } else if (tagState?.status === 'unavailable') {
+    tagEmptyText =
+      tagState.reason === 'disabled'
+        ? '自动整理 AI 标签已关闭；可手动重新生成，或在设置中打开自动整理。'
+        : '没有可用模型，暂时不能生成 AI 标签；请先配置 DSH 模型。'
+  } else if (tagState?.status === 'failed') {
+    tagEmptyText = `AI 标签整理失败：${tagState.error?.message ?? '请稍后重试'}`
+  } else if (tagState?.status === 'empty') {
+    tagEmptyText = '这次没有找到合适的标签。'
+  } else if (tagState?.status === 'ready' && (tagState.generatedCount ?? 0) > 0) {
+    tagEmptyText = `AI 生成了 ${tagState.generatedCount} 个标签，均已移除；可在下方恢复。`
+  }
+  let tagStateText = ''
+  if (tagState?.status === 'ready' || tagState?.status === 'empty' || tagState?.status === 'stale') {
+    const version = tagState.transcriptVersion !== undefined ? `文字稿 v${tagState.transcriptVersion}` : '文字稿'
+    const when = tagState.generatedAt ? ` · ${formatDateTime(tagState.generatedAt) || tagState.generatedAt}` : ''
+    tagStateText = `AI 标签基于${version} · ${tagState.modelLabel ?? 'AI'}${when}${tagState.status === 'stale' ? ' · 已过期' : ''}${tagState.truncated === true ? ' · 文字稿仅取前段' : ''}`
+  } else if (tagState?.status === 'failed' && tagState.error?.hint) {
+    tagStateText = tagState.error.hint
+  }
+  const tagSection = entry ? (
+    <div className="mcb-detail-tags" aria-label="标签">
+      <div className="mcb-detail-tags-head">
+        <span className="mcb-field-label">标签</span>
+        <div className="mcb-detail-tags-list">
+          {activeTagItems.length === 0 ? <span className="mcb-hint-text">{tagEmptyText}</span> : null}
+          {activeTagItems.map(({ tag, origins, evidence }) => (
+            <span
+              key={tag.id}
+              className="mcb-tagpill"
+              data-source={origins.includes('ai') && origins.includes('caption') ? 'both' : origins.includes('ai') ? 'ai' : 'caption'}
+              title={evidence !== undefined ? `AI 依据：${evidence}` : origins.includes('caption') ? '来自原始文案的话题标签' : undefined}
+            >
+              <span aria-hidden="true">{tagOriginPrefix(origins)}</span>
+              <span>{tag.name}</span>
+              <button
+                type="button"
+                className="mcb-tagx"
+                aria-label={`移除标签：${tag.name}`}
+                title="从这条收藏移除（可恢复）"
+                disabled={tagActionBusy}
+                onClick={() => void removeTag(tag.id)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {transcriptReady && props.modelAvailable !== false ? (
+            <button
+              type="button"
+              className="mcb-textbtn"
+              disabled={tagActionBusy || tagState?.status === 'queued' || tagState?.status === 'running'}
+              onClick={() => void regenerateTags()}
+            >
+              {tagActionBusy ? '整理中…' : '重新生成'}
+            </button>
+          ) : null}
+          {props.modelAvailable === false ? (
+            <button type="button" className="mcb-textbtn" onClick={() => props.onOpenSettings('models')}>
+              去配置模型
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {tagStateText !== '' ? <p className="mcb-hint-text">{tagStateText}</p> : null}
+      {removedTagItems.length > 0 ? (
+        <div className="mcb-removed-tags">
+          <button type="button" className="mcb-textbtn" aria-expanded={removedTagsOpen} onClick={() => setRemovedTagsOpen((value) => !value)}>
+            {removedTagsOpen ? '收起' : `已移除 ${removedTagItems.length} 个`}
+          </button>
+          {removedTagsOpen
+            ? removedTagItems.map(({ tag, origins }) => (
+                <span key={tag.id} className="mcb-tagpill" data-source="removed">
+                  <span aria-hidden="true">{tagOriginPrefix(origins)}</span>
+                  <span>{tag.name}</span>
+                  <button
+                    type="button"
+                    className="mcb-textbtn mcb-btn-sm"
+                    disabled={tagActionBusy && tagBusyId === tag.id}
+                    onClick={() => void restoreTag(tag.id)}
+                  >
+                    恢复
+                  </button>
+                </span>
+              ))
+            : null}
+        </div>
+      ) : null}
+    </div>
+  ) : null
+
   const moreItems: MenuItemDef[] = [
-    { key: 'theme', label: '更改主题', onSelect: () => setThemeOpen(true) },
+    { key: 'category', label: '更改分类', onSelect: () => setCategoryOpen(true) },
     {
       key: 'refresh',
       label: refreshState === 'busy' ? '刷新内容中…' : '刷新内容',
-      onSelect: () => void refresh(['info', 'transcript', 'comments', 'suggest']),
+      onSelect: () => void refresh(['info', 'transcript', 'tags', 'comments', 'suggest']),
       disabled: refreshState === 'busy',
     },
     { key: 'md', label: markdownState === 'ok' ? '复制为 Markdown ✓' : '复制为 Markdown', onSelect: () => void copyMarkdown() },
     {
       key: 'dismiss',
-      label: '忽略这条主题建议',
+      label: '忽略这条分类建议',
       onSelect: () => void dismiss(),
       disabled: suggestBusy || entry?.suggestion?.status !== 'ready',
       separatorBefore: true,
@@ -1107,7 +1297,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           busy={suggestBusy}
           onAdopt={() => void adopt()}
           onRegenerate={() => void regenerate()}
-          onChangeTheme={() => setThemeOpen(true)}
+          onChangeCategory={() => setCategoryOpen(true)}
           onDismiss={() => void dismiss()}
         />
         {captionDiffers ? (
@@ -1263,6 +1453,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
                 原文链接 <IconExternal size={12} />
               </a>
             </div>
+            {tagSection}
             <div className="mcb-detail-actions">
               <button
                 type="button"
@@ -1314,16 +1505,14 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
         {body}
       </div>
 
-      {themeOpen && entry ? (
-        <ThemeChooserDialog
+      {categoryOpen && entry ? (
+        <CategoryChooserDialog
           entryId={entry.id}
           entryTitle={entryTitle(entry)}
-          creatorId={creatorId}
-          creatorName={detail?.creator?.name ?? entry.authorName}
-          currentThemeId={entry.themeId}
-          themes={creatorThemes}
+          currentCategoryId={entry.categoryId}
+          categories={categories}
           api={api}
-          onClose={() => setThemeOpen(false)}
+          onClose={() => setCategoryOpen(false)}
           onChanged={async () => {
             await onChanged()
             reload()
@@ -1343,7 +1532,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           onConfirm={() => void confirmDelete()}
         >
           <p className="mcb-modal-desc">
-            将从本机删除这条收藏保存的文字稿、评论快照、主题建议与「我的笔记」，并移除它与分析对话的关联。
+            将从本机删除这条收藏保存的文字稿、评论快照、分类建议与「我的笔记」，并移除它与分析对话的关联。
             DSH 中已有的分析会话会保留，也不会删除原视频。删除后无法恢复。
           </p>
           <p className="mcb-hint-text">条目：{entryTitle(entry)}</p>
