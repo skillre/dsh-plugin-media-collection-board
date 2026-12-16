@@ -99,81 +99,78 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   // Opening the library is the one fatal step: without it there is nothing to
   // serve. It is synchronous so the route and tools exist from the first tick.
   const store = LibraryStore.openSync({ dataDir })
-  const credentials = getService<CredentialsFace>(ctx, 'credentials')
-  const llm = getService<LlmFace>(ctx, 'llm')
-  const defaultModel = getService<DefaultModelFace>(ctx, 'agentDefaultModel')
-  const modelController = getService<ModelControllerFace>(ctx, 'modelController')
 
+  // DSH services with async init (notably credentials-local) may still be
+  // PENDING when this plugin applies. Optional services are therefore resolved
+  // through accessors on every operation instead of being captured once here.
   const runtime: CollectionRuntime = {
     log,
-    ...(defaultModel?.currentSelection
-      ? {
-          getDefaultModel: (): ResolvedModelRef | undefined => {
-            const selection = defaultModel.currentSelection()
-            if (selection === undefined || typeof selection.provider !== 'string' || typeof selection.model !== 'string') return undefined
-            return {
-              provider: selection.provider,
-              model: selection.model,
-              ...(typeof selection.reasoningEffort === 'string' ? { reasoningEffort: selection.reasoningEffort } : {}),
-              label: modelLabel(selection),
-            }
-          },
+    get getDefaultModel() {
+      const defaultModel = getService<DefaultModelFace>(ctx, 'agentDefaultModel')
+      if (defaultModel?.currentSelection === undefined) return undefined
+      return (): ResolvedModelRef | undefined => {
+        const selection = defaultModel.currentSelection()
+        if (selection === undefined || typeof selection.provider !== 'string' || typeof selection.model !== 'string') return undefined
+        return {
+          provider: selection.provider,
+          model: selection.model,
+          ...(typeof selection.reasoningEffort === 'string' ? { reasoningEffort: selection.reasoningEffort } : {}),
+          label: modelLabel(selection),
         }
-      : {}),
-    ...(modelController?.catalog
-      ? {
-          getModelCatalog: async () => {
-            const catalog = await modelController.catalog()
-            const options = catalog.groups.flatMap((group) =>
-              group.models.map((model) => ({
-                provider: group.id,
-                model: model.id,
-                label: model.name !== '' ? model.name : model.id,
-                providerLabel: group.name !== '' ? group.name : group.id,
-              })),
-            )
-            const defaultOption = options.find(
-              (option) => option.provider === catalog.default.provider && option.model === catalog.default.model,
-            )
-            return {
-              options,
-              ...(catalog.default.provider !== ''
-                ? { defaultLabel: defaultOption?.label ?? `${catalog.default.provider}/${catalog.default.model}` }
-                : {}),
-              failures: catalog.failures.map((failure) => ({ label: failure.name, message: failure.message })),
-            }
-          },
-        }
-      : {}),
-    ...(credentials?.resolve
-      ? {
-          resolveCredential: async (ref: string): Promise<string | undefined> => {
-            const resolved = await credentials.resolve(ref)
-            return resolved?.value
-          },
-          ...(credentials.set
-            ? {
-                setCredential: async (ref: string, value: string): Promise<void> => {
-                  await credentials.set(ref, value)
-                },
-              }
+      }
+    },
+    get getModelCatalog() {
+      const modelController = getService<ModelControllerFace>(ctx, 'modelController')
+      if (modelController?.catalog === undefined) return undefined
+      return async () => {
+        const catalog = await modelController.catalog()
+        const options = catalog.groups.flatMap((group) =>
+          group.models.map((model) => ({
+            provider: group.id,
+            model: model.id,
+            label: model.name !== '' ? model.name : model.id,
+            providerLabel: group.name !== '' ? group.name : group.id,
+          })),
+        )
+        const defaultOption = options.find(
+          (option) => option.provider === catalog.default.provider && option.model === catalog.default.model,
+        )
+        return {
+          options,
+          ...(catalog.default.provider !== ''
+            ? { defaultLabel: defaultOption?.label ?? `${catalog.default.provider}/${catalog.default.model}` }
             : {}),
-          ...(credentials.unset
-            ? {
-                unsetCredential: async (ref: string): Promise<void> => {
-                  await credentials.unset(ref)
-                },
-              }
-            : {}),
+          failures: catalog.failures.map((failure) => ({ label: failure.name, message: failure.message })),
         }
-      : {}),
-    ...(llm?.stream
-      ? {
-          llm: {
-            stream: (options) => llm.stream(options),
-          },
-        }
-      : {}),
+      }
+    },
+    get resolveCredential() {
+      const credentials = getService<CredentialsFace>(ctx, 'credentials')
+      if (credentials?.resolve === undefined) return undefined
+      return async (ref: string): Promise<string | undefined> => {
+        const resolved = await credentials.resolve(ref)
+        return resolved?.value
+      }
+    },
+    get setCredential() {
+      const credentials = getService<CredentialsFace>(ctx, 'credentials')
+      if (credentials?.resolve === undefined || credentials.set === undefined) return undefined
+      return async (ref: string, value: string): Promise<void> => {
+        await credentials.set(ref, value)
+      }
+    },
+    get unsetCredential() {
+      const credentials = getService<CredentialsFace>(ctx, 'credentials')
+      if (credentials?.resolve === undefined || credentials.unset === undefined) return undefined
+      return async (ref: string): Promise<void> => {
+        await credentials.unset(ref)
+      }
+    },
+    get llm(): CollectionRuntime['llm'] {
+      const service = getService<LlmFace>(ctx, 'llm')
+      if (service?.stream === undefined) return undefined
+      return { stream: (options) => service.stream(options) }
+    },
     resolveVideo: (url, signal) => resolveDouyinVideo(url, signal !== undefined ? { signal } : {}),
     ...(config.enableNetworkChecks
       ? {
@@ -226,11 +223,21 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     'media-collection-board client route',
   )
 
-  const tools = getService<ToolsFace>(ctx, 'tools')
-  if (config.enableTools && tools?.register !== undefined) {
+  if (config.enableTools) {
     const definitions: CollectionToolDefinition[] = createCollectionToolDefinitions(service)
-    for (const definition of definitions) {
-      ctx.effect(() => tools.register(definition), `media-collection-board tool ${definition.name}`)
+    const registerTools = (targetCtx: Context): void => {
+      const tools = getService<ToolsFace>(targetCtx, 'tools')
+      if (tools?.register === undefined) return
+      for (const definition of definitions) {
+        targetCtx.effect(() => tools.register(definition), `media-collection-board tool ${definition.name}`)
+      }
+    }
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['tools'], (toolsCtx) => {
+        registerTools(toolsCtx)
+      })
+    } else {
+      registerTools(ctx)
     }
     const events = ctx as unknown as EventFace
     if (typeof events.on === 'function') {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2
+
+### Fixed
+
+- 修复 DSH 0.3.0 启动时可选服务尚未完成异步初始化，插件却只在 `apply` 时读取一次，导致「当前运行时没有可用的凭据服务。」的问题：凭据解析、写入、清除，以及 LLM、默认模型、模型目录都改为按操作动态读取当前已激活的服务，服务晚挂载或重载后自动恢复可用。
+- 恢复语音转写设置：填写并保存密钥、测试转写服务、清除密钥都能正常调用 DSH `ctx.credentials`；已保存的密钥在健康检查中恢复显示为“已配置 / 可达”。
+- 工具注册改为通过 `ctx.inject(['tools'])` 等待 `tools` 服务就绪，服务晚挂载时仍会注册全部 7 个收藏工具；写操作审批监听不再依赖工具服务已在启动时存在。
+
+### Verification
+
+- `npm run check`：类型检查（Host + Client）、17 个测试文件 / **550** 项测试、构建、`publint` 与 `npm pack --dry-run` 通过。
+- 新增 `tests/runtime-wiring.spec.ts`：使用真实 Cordis 上下文和延迟初始化的 credentials / tools 服务，验证启动后挂载、保存与清除密钥、模型健康变化、模型目录与 7 个工具的注册/清理。
+- 隔离 DSH 0.3.0-rc.3 web profile（`DSH_HOME` 独立）装入本次构建：`setCredential` 返回 `{ok:true}`，健康显示 `configured:true`、`credentialResolvable:true`、转写服务 `status:ready`；本地模拟转写地址使用已保存密钥测试通过，`clearCredential` 后正确回到未配置状态。未读取或改写用户档案与真实密钥。
+
 ## 0.4.1
 
 ### Fixed

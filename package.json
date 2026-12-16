@@ -1,6 +1,6 @@
 {
   "name": "@skillre/dsh-plugin-media-collection-board",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "自媒体收藏看板：把社媒收藏变成 DSH 里可阅读、可检索、可归类的个人资料库",
   "icon": "./icon.svg",
   "type": "module",
