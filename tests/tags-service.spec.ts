@@ -16,7 +16,7 @@ function taggingLlm(tagsAnswer: string): SuggestionLlm {
   return {
     async *stream(options) {
       const system = options.system ?? ''
-      const text = system.includes('内容标签') ? tagsAnswer : JSON.stringify({ kind: 'new', name: '提示词模板' })
+      const text = system.includes('内容标签') ? tagsAnswer : JSON.stringify({ kind: 'none' })
       yield { type: 'text-delta', index: 0, text }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },

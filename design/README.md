@@ -82,22 +82,27 @@
 - 字体为设计稿设定，接入时按 DSH 可用字体栈回退：衬线 → 系统中宋体 / Noto Serif SC，界面 → Noto Sans SC / PingFang SC，等宽 → DM Mono / ui-monospace。
 - 所有业务数据、人物与统计数字均为设计示意；真实实现需继续遵守 `docs/自媒体收藏看板-需求与设计-v0.2.md` 的能力门控、凭据与本地资料库约束。
 
-## 实现落地（2026-12-15）
+## 实现落地（2026-12-16）
 
-实际插件客户端已按本稿完成改造；变更范围、实现要点与验证步骤见根目录 [`README.md`](../README.md) 与 [`docs/验证记录.md`](../docs/验证记录.md) §12。
+实际插件客户端已按本稿完成改造并二次校对；变更范围、实现要点与验证步骤见根目录 [`README.md`](../README.md) 与 [`docs/验证记录.md`](../docs/验证记录.md) §13。
 
 验收截图（隔离 profile + 合成的演示资料库；真实插件运行画面）：
 
 | 状态 | 截图 |
 |---|---|
 | 浅色主题 · 收藏列表 | [01-board-light.png](./implementation/01-board-light.png) |
-| 浅色主题 · 阅读抽屉（常规宿主宽度下为覆盖式） | [02-reading-light.png](./implementation/02-reading-light.png) |
+| 浅色主题 · 阅读面板（1600px 窗口下为三栏内嵌） | [02-reading-light.png](./implementation/02-reading-light.png) |
 | 浅色主题 · 设置 | [03-settings-light.png](./implementation/03-settings-light.png) |
-| 深色主题 · 阅读抽屉 | [04-reading-dark.png](./implementation/04-reading-dark.png) |
+| 深色主题 · 阅读面板 | [04-reading-dark.png](./implementation/04-reading-dark.png) |
+| 浅色主题 · 封面墙 | [05-wall-light.png](./implementation/05-wall-light.png) |
+| 浅色主题 · 设置 / 自动归类 | [06-settings-models-light.png](./implementation/06-settings-models-light.png) |
+| 浅色主题 · 文字稿滚动到底部 | [07-reading-scrolled-light.png](./implementation/07-reading-scrolled-light.png) |
 
 落地说明：
 
-- 设计稿的墨绿强调色在真实插件中按「实现映射建议」统一落到 `--dsw-alias-brand-primary`；宿主当前明/深主题的主色为近黑/近白，所以实际强调色会跟随宿主呈黑/白反色，而不写死设计稿的 `#1C5B4F`。
-- 真实宿主主区还会减去 DSH 侧栏宽度，因此阅读面板在视口 `≤1779px` 时转为覆盖式抽屉（1600px 窗口即为此状态）；`≥1780px` 且插件区足够宽时在右栏内嵌。
+- 浅色主题直接使用 pen 文件的色板：`#FAFAF7` 内容底、`#F1F3EE` 画布、`#EDF0E9` 目录、`#FFFFFF` 表面、`#F5F6F1` 静音面、`#E3E7DE / #D2D9CE` 边线、`#1E251F / #3F4A42 / #6D786F / #99A299` 墨色层级、`#1C5B4F / #15473E / #E3EFEA` 强调色和 `#B5D0C7` 强调边线。深色保留同一语义角色，使用经对比度检查的对应色板；不覆盖宿主其它页面。
+- 真实宿主主区还会减去 DSH 侧栏宽度；视口 `≥1480px` 时阅读面板为 486px 的右栏（1600px 窗口即为此状态，内容区自适应收窄），视口 `<1480px` 时转为带遮罩的覆盖式阅读抽屉。
+- 顶栏按 pen 稿恢复 80px 高度、260px 品牌区和短分隔线，并移除了原实现中顶栏内多出的搜索说明行、目录折叠按钮；目录折叠入口保留在侧栏底部，收起后从顶栏展开。列表卡片、封面墙（左上星标、165:210 封面、分类/状态同行）、设置页双栏与编号副标题、自动归类文案均按设计稿校对。
+- 阅读面板头部固定，`.mcb-detail-body` 独立滚动；文字稿段落容器不可被 flex 压缩，避免正文与「相关分析对话」重叠。
 - 设计稿中的独立页头「VOL. 01 / 2026」没有对应的真实数据来源，因此未编造卷号；筛选、排序、真实状态计数、健康摘要与设置分组均保留现有真实业务文案与功能。
 - 成功预览后的多候选勾选卡、灵动岛实机动效与 `conversation.input.dock` 输入区挂件未在本轮另做真实浏览器截图，仍由自动化测试与原有链路覆盖；不把设计示意帧当作已实拍画面。

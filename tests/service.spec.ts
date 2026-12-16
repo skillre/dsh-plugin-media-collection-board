@@ -63,7 +63,7 @@ function presentationAnswer(headline: string, summary: string): string {
 
 describe('import → transcript → suggestion', () => {
   it('previews without writing, then saves first and processes the pipeline', async () => {
-    const e = await env()
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
     const preview = await e.service.previewImport(`分享文案 https://www.douyin.com/video/7000000000000000001 值得一看`)
     expect(preview.candidates).toHaveLength(1)
     const candidate = preview.candidates[0]!
@@ -107,11 +107,13 @@ describe('import → transcript → suggestion', () => {
     expect(entry.transcript?.text).toContain('第一段文字')
     expect(entry.transcript?.paragraphs.length).toBeGreaterThanOrEqual(2)
     expect(entry.transcript?.paragraphs.every((p) => p.startSeconds === undefined)).toBe(true)
-    expect(entry.suggestion?.status).toBe('ready')
+    expect(entry.suggestion?.status).toBe('adopted')
     expect(entry.suggestion?.candidate).toEqual({ kind: 'new', name: '内容方法' })
-    // Suggestion is only a proposal: no category created or assigned yet.
-    expect(entry.categoryId).toBeNull()
-    expect(data.categories).toHaveLength(0)
+    // Default behaviour: the AI category is created and applied immediately.
+    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categorySource).toBe('adopted')
+    expect(data.categories.map((category) => category.name)).toEqual(['内容方法'])
+    expect(data.categories[0]?.id).toBe(entry.categoryId)
 
     // Temporary media is gone after the task.
     expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
@@ -162,76 +164,110 @@ describe('import → transcript → suggestion', () => {
     expect(candidate.canSaveOnly).toBe(true)
   })
 
-  it('adopting a new-category suggestion creates the category and moves the entry; then re-suggest is blocked', async () => {
-    const e = await env()
+  it('applies an AI-created category immediately and does not rerun it after assignment', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
     const { entryId } = await importOne(e)
     await waitFor(e)
-    const suggestion = e.service.data.entries[0]!.suggestion!
-    const adopted = await e.service.adoptSuggestion({ id: suggestion.id })
-    expect(adopted.createdCategory?.name).toBe('内容方法')
-    expect(adopted.previousCategoryId).toBeNull()
-    expect(adopted.entry.categoryId).toBe(adopted.createdCategory?.id)
-    expect(adopted.entry.categorySource).toBe('adopted')
-    expect(adopted.entry.suggestion?.status).toBe('adopted')
+    const entry = e.service.data.entries[0]!
+    const created = e.service.data.categories.find((category) => category.name === '内容方法')!
+    expect(created).toBeTruthy()
+    expect(entry.categoryId).toBe(created.id)
+    expect(entry.categorySource).toBe('adopted')
+    expect(entry.suggestion?.status).toBe('adopted')
     expect(e.service.data.categories).toHaveLength(1)
     await expect(e.service.regenerateSuggestion({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
-    // Adopted suggestion is not replaced by a later refresh.
     const task = await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.categoryId).toBe(adopted.createdCategory?.id)
+    expect(e.service.data.entries[0]!.categoryId).toBe(created.id)
     expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
     expect(e.service.data.tasks.find((t) => t.id === task.taskId)?.state).toBe('succeeded')
   })
 
-  it('reuses an existing category when the suggestion names one the creator already has', async () => {
+  it('reuses a suitable existing category instead of creating a duplicate', async () => {
     const e = await env({ runtime: { llm: { async *stream(options) { if ((options.system ?? '').includes('内容标签')) { yield { type: 'text-delta', index: 0, text: '{"tags":[]}' }; yield { type: 'finish', reason: { kind: 'stop' } }; return } yield { type: 'text-delta', index: 0, text: '{"kind":"existing","category":"商业观察"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } } } })
+    const existing = await e.service.createCategory({ name: '商业观察' })
     const { entryId } = await importOne(e)
     await waitFor(e)
-    // The first suggestion names an unknown "existing" category → treated as a new name.
-    expect(e.service.data.entries[0]!.suggestion?.candidate).toEqual({ kind: 'new', name: '商业观察' })
-    const adopted = await e.service.adoptSuggestion({ id: e.service.data.entries[0]!.suggestion!.id })
-    expect(adopted.createdCategory?.name).toBe('商业观察')
-    // Reset the entry to unclassified and regenerate: the same name now resolves to the existing category.
-    await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
-    await e.service.regenerateSuggestion({ id: entryId })
-    await waitFor(e)
-    const suggestion = e.service.data.entries[0]!.suggestion!
-    expect(suggestion.candidate).toMatchObject({ kind: 'existing', categoryName: '商业观察', categoryId: adopted.createdCategory?.id })
-    const again = await e.service.adoptSuggestion({ id: suggestion.id })
-    expect(again.createdCategory).toBeUndefined()
+    const entry = e.service.data.entries[0]!
+    expect(entry.categoryId).toBe(existing.id)
+    expect(entry.categorySource).toBe('adopted')
+    expect(entry.suggestion?.candidate).toMatchObject({ kind: 'existing', categoryName: '商业观察', categoryId: existing.id })
     expect(e.service.data.categories).toHaveLength(1)
+    expect(entryId).toBeTruthy()
   })
 
-  it('keeps a stale suggestion when the transcript changes, and does not auto-assign', async () => {
+  it('falls back to the caption/title content when transcription is unavailable', async () => {
+    const e = await env({
+      runtime: {
+        llm: routedPresentationLlm([]),
+        transcribeAudio: async () => {
+          throw new Error('ffmpeg unavailable (fake)')
+        },
+      },
+    })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries[0]!
+    expect(entry.transcript?.state).not.toBe('ready')
+    expect(entry.transcript?.text ?? '').toBe('')
+    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categorySource).toBe('adopted')
+    expect(entry.suggestion?.basis).toBe('caption')
+    expect(e.service.data.categories.map((category) => category.name)).toContain('内容方法')
+    expect(entryId).toBeTruthy()
+  })
+
+  it('can be turned off, leaving the item uncategorized for manual handling', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
+    await e.service.updateSettings({ patch: { autoSuggest: false } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const entry = e.service.data.entries.find((item) => item.id === entryId)!
+    expect(entry.categoryId).toBeNull()
+    expect(entry.categorySource).toBe('uncategorized')
+    expect(e.service.data.categories).toHaveLength(0)
+  })
+
+  it('auto-adopts a ready classification left by an older version after startup', async () => {
     const e = await env()
     const { entryId } = await importOne(e)
     await waitFor(e)
-    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
-    const refresh = await e.service.refreshEntry({ id: entryId, parts: ['transcript'] })
+    await e.store.mutate((draft) => {
+      const entry = draft.entries.find((item) => item.id === entryId)!
+      entry.categoryId = null
+      entry.categorySource = 'uncategorized'
+      entry.suggestion = {
+        id: 'legacy-suggestion',
+        entryId,
+        transcriptId: entry.transcript?.id ?? '',
+        transcriptVersion: entry.transcript?.version ?? 0,
+        createdAt: '2026-12-14T00:00:00.000Z',
+        status: 'ready',
+        candidate: { kind: 'new', name: '旧版分类' },
+        provider: 'dsh',
+        model: 'dsh-default',
+        modelLabel: 'DSH 默认测试模型',
+        basis: 'transcript',
+      }
+    })
+    await e.service.start()
     await waitFor(e)
-    const entry = e.service.data.entries[0]!
-    expect(entry.transcript?.version).toBe(2)
-    expect(entry.categoryId).toBeNull()
-    // The refresh task only included media+transcribe; the suggestion was marked stale, not adopted.
-    expect(entry.suggestion?.status).toBe('stale')
-    expect(e.service.data.tasks.find((t) => t.id === refresh.taskId)?.state).toBe('succeeded')
-    // A refresh of 'suggest' regenerates it for the new transcript.
-    await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
-    await waitFor(e)
-    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
-    expect(e.service.data.entries[0]!.suggestion?.transcriptVersion).toBe(2)
+    const entry = e.service.data.entries.find((item) => item.id === entryId)!
+    expect(entry.categorySource).toBe('adopted')
+    expect(entry.suggestion?.status).toBe('adopted')
+    expect(e.service.data.categories.find((category) => category.id === entry.categoryId)?.name).toBe('旧版分类')
   })
 
   it('a manual classification wins: no further suggestion overwrites it', async () => {
-    const e = await env()
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
     const { entryId } = await importOne(e)
     await waitFor(e)
     const entry = e.service.data.entries[0]!
+    expect(entry.categoryId).toBeTruthy()
     const category = await e.service.createCategory({ name: '我的主题' })
     const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: category.id, starred: true, note: '我的笔记' } })
     expect(updated.categoryId).toBe(category.id)
     expect(updated.categorySource).toBe('manual')
-    expect(updated.suggestion?.status).toBe('dismissed')
     // Refreshing the transcript must not move a manually-classified entry.
     await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
     await waitFor(e)
@@ -380,23 +416,22 @@ describe('categories', () => {
     expect(e.service.data.entries.find((x) => x.id === entryB.id)!.categoryId).toBeNull()
   })
 
-  it('treats an explicit move back to unclassified as final and requires an explicit regenerate for suggestions', async () => {
-    const e = await env()
+  it('keeps a manual move to unclassified final until the user explicitly asks to reclassify', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
     const { entryId } = await importOne(e)
     await waitFor(e)
-    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
+    expect(e.service.data.entries[0]!.categoryId).toBeTruthy()
     const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
     expect(updated.categorySource).toBe('manual')
-    expect(updated.suggestion?.status).toBe('dismissed')
     await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.suggestion?.status).toBe('dismissed')
     expect(e.service.data.entries[0]!.categorySource).toBe('manual')
-    // Manual request is still allowed and only proposes; it never auto-applies.
+    expect(e.service.data.entries[0]!.categoryId).toBeNull()
+    // An explicit reclassify applies the result automatically.
     await e.service.regenerateSuggestion({ id: entryId })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.suggestion?.status).toBe('ready')
-    expect(e.service.data.entries[0]!.categoryId).toBeNull()
+    expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
+    expect(e.service.data.entries[0]!.categoryId).toBeTruthy()
   })
 })
 

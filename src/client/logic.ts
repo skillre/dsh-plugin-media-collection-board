@@ -64,7 +64,7 @@ export function statusParts(entry: Pick<EntrySummary, 'status' | 'commentCount'>
 
   const c: CommentsState | undefined = status.comments
   if (c === 'ready') {
-    const count = typeof entry.commentCount === 'number' && entry.commentCount > 0 ? ` ${entry.commentCount} 条` : ''
+    const count = typeof entry.commentCount === 'number' && entry.commentCount > 0 ? ` ${entry.commentCount}` : ''
     parts.push({ key: 'comments', label: `评论${count}`.trim(), tone: 'ok' })
   } else if (c === 'queued' || c === 'running') parts.push({ key: 'comments', label: '获取评论中…', tone: 'busy' })
   else if (c === 'empty') parts.push({ key: 'comments', label: '暂无可见评论', tone: 'muted' })
@@ -583,11 +583,11 @@ export function suggestionView(suggestion: CategorySuggestion | null | undefined
   const candidate = suggestion.candidate
   switch (suggestion.status) {
     case 'generating':
-      return { text: '正在想分类…', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
+      return { text: '正在自动归类…', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
     case 'ready': {
       if (candidate?.kind === 'existing') {
         return {
-          text: `分类建议：${candidate.categoryName ?? '已有分类'}`,
+          text: `建议主题：${candidate.categoryName ?? '已有分类'}`,
           tone: 'ready',
           canAdopt: true,
           canRegenerate: false,
@@ -603,20 +603,20 @@ export function suggestionView(suggestion: CategorySuggestion | null | undefined
           canDismiss: true,
         }
       }
-      return { text: '暂时没有建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '没有可自动归类的主题', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     }
     case 'stale':
-      return { text: '文字稿变了，旧建议已过期', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '内容变了，旧分类建议已过期', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'failed':
-      return { text: '暂时没有分类建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '暂时没有自动归类结果', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'none':
-      return { text: '暂时没有建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '没有可自动归类的主题', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'dismissed':
-      return { text: '暂时没有建议', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
+      return { text: '暂未自动归类', tone: 'quiet', canAdopt: false, canRegenerate: true, canDismiss: false }
     case 'adopted':
       return null
     default:
-      return { text: '暂时没有建议', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
+      return { text: '暂未自动归类', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
   }
 }
 
@@ -671,7 +671,8 @@ export function formatSeconds(seconds: number | undefined | null): string {
 export function transcriptSourceLabel(view: Pick<TranscriptView, 'source' | 'providerLabel' | 'model'> | null | undefined): string {
   if (!view) return ''
   if (view.source === 'platform-subtitle') {
-    return view.providerLabel ? `平台字幕 · ${view.providerLabel}` : '平台字幕'
+    const provider = view.providerLabel?.trim() ?? ''
+    return provider && provider !== '平台字幕' ? `平台字幕 · ${provider}` : '平台字幕'
   }
   const parts = ['语音转写']
   if (view.providerLabel) parts.push(view.providerLabel)

@@ -142,6 +142,22 @@ export function IconSidebar(props: IconProps & { opened?: boolean }): React.Reac
   )
 }
 
+export function IconExpand(props: IconProps): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M6 2.5H2.5V6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+    </Svg>
+  )
+}
+
+export function IconCollapse(props: IconProps): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="M2.5 6H6V2.5M13.5 6H10V2.5M10 13.5V10h3.5M6 13.5V10H2.5" />
+    </Svg>
+  )
+}
+
 export function IconArrowLeft(props: IconProps): React.ReactElement {
   return (
     <Svg {...props}>

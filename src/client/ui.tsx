@@ -681,7 +681,7 @@ export function SuggestionRow(props: {
             props.onRegenerate?.()
           }}
         >
-          重新建议
+          重新归类
         </button>
       ) : null}
       {view.canDismiss && props.onDismiss ? (

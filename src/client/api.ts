@@ -124,7 +124,7 @@ function defaultHealth(): HealthSnapshot {
 
 function defaultSettings(): Settings {
   return {
-    autoSuggest: false,
+    autoSuggest: true,
     autoTag: true,
     autoPresentation: true,
     suggestionModel: { mode: 'follow-default' },

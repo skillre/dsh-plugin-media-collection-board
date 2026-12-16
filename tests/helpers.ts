@@ -162,7 +162,10 @@ export async function makeTestEnv(options: TestEnvOptions = {}): Promise<TestEnv
       ref === SILICONFLOW.credentialRef || ref === BACKUP_PROVIDER.credentialRef ? 'test-key' : undefined,
     setCredential: async () => undefined,
     unsetCredential: async () => undefined,
-    llm: fakeLlm(JSON.stringify({ kind: 'new', name: '内容方法' })),
+    // Most tests exercise unrelated flows. Automatic categorization has its
+    // own focused tests that inject a classifying answer; default to "no topic"
+    // so it cannot create surprise categories here.
+    llm: fakeLlm(JSON.stringify({ kind: 'none' })),
     media: makeFakeMedia(),
     ...(options.comments !== undefined
       ? { collectComments: async () => options.comments as CommentSnapshot }

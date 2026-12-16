@@ -287,7 +287,7 @@ const IMPORT_STEP_LABELS: Record<TaskStepKey, string> = {
   transcribe: '获取文字稿',
   tags: '整理 AI 标签',
   comments: '获取热门评论',
-  suggest: '生成分类建议',
+  suggest: '自动归类',
 }
 
 function newStep(key: TaskStepKey): TaskStep {
@@ -535,6 +535,7 @@ export class CollectionService {
     this.invalidateHealth()
     for (const taskId of queuedTasks) this.requestTask(taskId)
     await this.scheduleAutoPresentations()
+    await this.scheduleAutoClassifications()
   }
 
   /**
@@ -1656,56 +1657,66 @@ export class CollectionService {
       const suggestion = entry.suggestion
       if (suggestion === undefined) throw new ServiceError('conflict', '这条收藏暂时没有可采用的建议。')
       if (suggestion.status !== 'ready') throw new ServiceError('conflict', '这个分类建议已经失效或已处理。')
-      const previousCategoryId = entry.categoryId
-      const candidate = suggestion.candidate
-      if (candidate === undefined || candidate.kind === 'none') throw new ServiceError('conflict', '这次没有可采用的建议。')
-      let createdCategory: Category | undefined
-      let targetCategory: Category | undefined
-      if (candidate.kind === 'existing') {
-        targetCategory = draft.categories.find((item) => item.id === candidate.categoryId)
-        if (targetCategory === undefined && candidate.categoryName !== undefined) {
-          targetCategory = draft.categories.find(
-            (item) => normalizeCategoryName(item.name).toLowerCase() === normalizeCategoryName(candidate.categoryName ?? '').toLowerCase(),
-          )
-        }
-        if (targetCategory === undefined) throw new ServiceError('conflict', '建议指向的分类已经不存在，请手动选择分类。')
-      } else {
-        const name = normalizeCategoryName(candidate.name ?? '')
-        if (name === '') throw new ServiceError('conflict', '建议的新分类名无效，请手动创建分类。')
-        targetCategory = draft.categories.find(
-          (item) => normalizeCategoryName(item.name).toLowerCase() === name.toLowerCase(),
-        )
-        if (targetCategory === undefined) {
-          targetCategory = {
-            id: this.newId('cat'),
-            name,
-            order: draft.categories.length,
-            createdAt: this.now(),
-            updatedAt: this.now(),
-          }
-          draft.categories.push(targetCategory)
-          createdCategory = targetCategory
-        }
-      }
-      entry.categoryId = targetCategory.id
-      entry.categorySource = 'adopted'
-      entry.suggestion = {
-        ...suggestion,
-        status: 'adopted',
-        candidate:
-          candidate.kind === 'existing'
-            ? { kind: 'existing', categoryId: targetCategory.id, categoryName: targetCategory.name }
-            : { kind: 'new', name: targetCategory.name },
-      }
-      entry.updatedAt = this.now()
-      const after = draft.entries.find((item) => item.id === entry.id) as Entry
+      const applied = this.applySuggestionInDraft(draft, entry, suggestion)
       response = {
-        entry: summaryOf(after),
-        ...(createdCategory !== undefined ? { createdCategory } : {}),
-        previousCategoryId,
+        entry: summaryOf(entry),
+        ...(applied.createdCategory !== undefined ? { createdCategory: applied.createdCategory } : {}),
+        previousCategoryId: applied.previousCategoryId,
       }
     })
     return response as AdoptSuggestionResponse
+  }
+
+  /** Resolve a ready suggestion into an actual category. Used by both the
+   * manual "adopt" endpoint and the default automatic classifier. */
+  private applySuggestionInDraft(
+    draft: LibraryData,
+    entry: Entry,
+    suggestion: CategorySuggestion,
+  ): { targetCategory: Category; createdCategory?: Category; previousCategoryId: string | null } {
+    const previousCategoryId = entry.categoryId
+    const candidate = suggestion.candidate
+    if (candidate === undefined || candidate.kind === 'none') throw new ServiceError('conflict', '这次没有可采用的建议。')
+    let createdCategory: Category | undefined
+    let targetCategory: Category | undefined
+    if (candidate.kind === 'existing') {
+      targetCategory = draft.categories.find((item) => item.id === candidate.categoryId)
+      if (targetCategory === undefined && candidate.categoryName !== undefined) {
+        targetCategory = draft.categories.find(
+          (item) => normalizeCategoryName(item.name).toLowerCase() === normalizeCategoryName(candidate.categoryName ?? '').toLowerCase(),
+        )
+      }
+      if (targetCategory === undefined) throw new ServiceError('conflict', '建议指向的分类已经不存在，请手动选择分类。')
+    } else {
+      const name = normalizeCategoryName(candidate.name ?? '')
+      if (name === '') throw new ServiceError('conflict', '建议的新分类名无效，请手动创建分类。')
+      targetCategory = draft.categories.find(
+        (item) => normalizeCategoryName(item.name).toLowerCase() === name.toLowerCase(),
+      )
+      if (targetCategory === undefined) {
+        targetCategory = {
+          id: this.newId('cat'),
+          name,
+          order: draft.categories.length,
+          createdAt: this.now(),
+          updatedAt: this.now(),
+        }
+        draft.categories.push(targetCategory)
+        createdCategory = targetCategory
+      }
+    }
+    entry.categoryId = targetCategory.id
+    entry.categorySource = 'adopted'
+    entry.suggestion = {
+      ...suggestion,
+      status: 'adopted',
+      candidate:
+        candidate.kind === 'existing'
+          ? { kind: 'existing', categoryId: targetCategory.id, categoryName: targetCategory.name }
+          : { kind: 'new', name: targetCategory.name },
+    }
+    entry.updatedAt = this.now()
+    return { targetCategory, ...(createdCategory !== undefined ? { createdCategory } : {}), previousCategoryId }
   }
 
   private findEntryInDraft(draft: LibraryData, id: string): Entry | undefined {
@@ -1728,17 +1739,20 @@ export class CollectionService {
     const entry = this.findEntryBySuggestion(req.id)
     if (entry === undefined) throw new ServiceError('not-found', '没有找到这条收藏。')
     if (entry.categoryId !== null) {
-      throw new ServiceError('conflict', '已归类的内容不会被重新建议覆盖；如需重新建议，请先把内容移回未归类。', {
-        hint: '在「更改分类」里选择「未归类」后再点重新建议。',
+      throw new ServiceError('conflict', '已归类的内容不会被重新归类覆盖；如需重新归类，请先把内容移回未归类。', {
+        hint: '在「更改分类」里选择「未归类」后再点重新归类。',
       })
     }
-    if (entry.transcript === undefined || entry.transcript.state !== 'ready' || entry.transcript.text.trim() === '') {
-      throw new ServiceError('conflict', '还没有可用的文字稿，暂时无法生成分类建议。', {
-        hint: '先刷新文字稿，或手动选择分类。',
+    const transcriptReady =
+      entry.transcript !== undefined && entry.transcript.state === 'ready' && entry.transcript.text.trim() !== ''
+    const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
+    if (!transcriptReady && caption === '') {
+      throw new ServiceError('conflict', '还没有可用的标题或文字稿，暂时无法自动归类。', {
+        hint: '先刷新内容，或手动选择分类。',
       })
     }
     if (entry.suggestion?.status === 'generating') {
-      throw new ServiceError('conflict', '正在生成分类建议，请稍候。')
+      throw new ServiceError('conflict', '正在自动归类，请稍候。')
     }
     const prepared = await this.beginSuggestionPlaceholder(entry.id, true)
     if (prepared.kind === 'ready') this.requestSuggestion(entry.id)
@@ -1780,20 +1794,22 @@ export class CollectionService {
         return { kind: 'skipped' as const, detail: '用户已明确选择未归类，不再自动生成建议' }
       }
       const transcript = entry.transcript
-      if (transcript === undefined || transcript.state !== 'ready' || transcript.text.trim() === '') {
-        return { kind: 'skipped' as const, detail: '没有可用文字稿，不凭标题猜分类' }
+      const transcriptReady = transcript !== undefined && transcript.state === 'ready' && transcript.text.trim() !== ''
+      const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
+      if (!transcriptReady && caption === '') {
+        return { kind: 'skipped' as const, detail: '没有可用的标题或文字稿，暂时无法自动分类' }
       }
       if (!force && entry.suggestion !== undefined && (entry.suggestion.status === 'ready' || entry.suggestion.status === 'generating')) {
-        return { kind: 'skipped' as const, detail: '已有分类建议' }
+        return { kind: 'skipped' as const, detail: '已有待确认的分类结果' }
       }
-      if (entry.suggestion?.status === 'generating') return { kind: 'skipped' as const, detail: '分类建议正在生成中' }
+      if (entry.suggestion?.status === 'generating') return { kind: 'skipped' as const, detail: '自动归类进行中' }
       const model = this.resolveSuggestionModel()
       const now = this.now()
       if (model === undefined || this.runtime.llm === undefined) {
         const failure = makeFailure({
           category: 'model-unavailable',
-          message: '暂无可用模型，没有生成分类建议。可以在 DSH 中配置模型后重试。',
-          hint: '到 DSH 的模型设置里配置一个可用模型，然后点「重新建议」。',
+          message: '暂无可用模型，没有完成自动归类。可以在 DSH 中配置模型后重试。',
+          hint: '到 DSH 的模型设置里配置一个可用模型，然后点「重新归类」。',
           retryable: true,
           nextAction: 'open-dsh-models',
           at: now,
@@ -1801,8 +1817,8 @@ export class CollectionService {
         entry.suggestion = {
           id: this.newId('sug'),
           entryId,
-          transcriptId: transcript.id,
-          transcriptVersion: transcript.version,
+          transcriptId: transcriptReady && transcript !== undefined ? transcript.id : '',
+          transcriptVersion: transcriptReady && transcript !== undefined ? transcript.version : 0,
           createdAt: now,
           status: 'failed',
           provider: model?.provider ?? '',
@@ -1812,15 +1828,16 @@ export class CollectionService {
           error: failure,
         }
         entry.updatedAt = now
-        return { kind: 'unconfigured' as const, detail: '暂无可用模型，未生成分类建议', failure }
+        return { kind: 'unconfigured' as const, detail: '暂无可用模型，未完成自动归类', failure }
       }
       const suggestion: CategorySuggestion = {
         id: this.newId('sug'),
         entryId,
-        transcriptId: transcript.id,
-        transcriptVersion: transcript.version,
+        transcriptId: transcriptReady ? transcript.id : '',
+        transcriptVersion: transcriptReady ? transcript.version : 0,
         createdAt: now,
         status: 'generating',
+        basis: transcriptReady ? 'transcript' : 'caption',
         provider: model.provider,
         model: model.model,
         modelLabel: modelLabelOf(model),
@@ -1828,7 +1845,7 @@ export class CollectionService {
       }
       entry.suggestion = suggestion
       entry.updatedAt = now
-      return { kind: 'ready' as const, detail: '正在生成分类建议', suggestion }
+      return { kind: 'ready' as const, detail: '正在自动归类', suggestion }
     })
     return outcome
   }
@@ -1869,7 +1886,11 @@ export class CollectionService {
   private async runSuggestionGeneration(
     entryId: string,
     signal?: AbortSignal,
-  ): Promise<{ status: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded'; suggestion?: CategorySuggestion }> {
+  ): Promise<{
+    status: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded' | 'adopted'
+    suggestion?: CategorySuggestion
+    adoptedCategoryName?: string
+  }> {
     const data = this.store.snapshot()
     const entry = data.entries.find((item) => item.id === entryId)
     if (entry === undefined) return { status: 'discarded' }
@@ -1877,7 +1898,9 @@ export class CollectionService {
     if (placeholder === undefined || placeholder.status !== 'generating') return { status: 'discarded' }
     if (entry.categoryId !== null) return { status: 'discarded' }
     const transcript = entry.transcript
-    if (transcript === undefined || transcript.state !== 'ready') return { status: 'discarded' }
+    const useTranscript = transcript !== undefined && transcript.state === 'ready' && transcript.text.trim() !== ''
+    const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
+    if (!useTranscript && caption === '') return { status: 'discarded' }
     const llm = this.runtime.llm
     if (llm === undefined) return { status: 'failed' }
     const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
@@ -1891,9 +1914,10 @@ export class CollectionService {
         llm,
         {
           entryId,
-          transcriptId: transcript.id,
-          transcriptVersion: transcript.version,
-          transcriptText: transcript.text,
+          transcriptId: useTranscript && transcript !== undefined ? transcript.id : '',
+          transcriptVersion: useTranscript && transcript !== undefined ? transcript.version : 0,
+          transcriptText: useTranscript && transcript !== undefined ? transcript.text : '',
+          basis: useTranscript ? 'transcript' : 'caption',
           ...(entry.title !== undefined ? { title: entry.title } : {}),
           ...(creator !== undefined ? { authorName: creator.name } : entry.authorName !== undefined ? { authorName: entry.authorName } : {}),
           existingCategories: categories,
@@ -1925,7 +1949,8 @@ export class CollectionService {
       })
       return { status: aborted ? 'cancelled' : 'failed' }
     }
-    let outcome: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded' = 'discarded'
+    let outcome: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded' | 'adopted' = 'discarded'
+    let adoptedCategoryName: string | undefined
     await this.store.mutate((draft) => {
       const current = draft.entries.find((item) => item.id === entryId)
       if (current === undefined) return
@@ -1938,16 +1963,39 @@ export class CollectionService {
         outcome = 'discarded'
         return
       }
-      if (current.transcript === undefined || current.transcript.version !== placeholder.transcriptVersion) {
+      const resultBasis = result.basis ?? 'transcript'
+      if (
+        resultBasis === 'transcript' &&
+        (current.transcript === undefined || current.transcript.version !== placeholder.transcriptVersion)
+      ) {
         current.suggestion = { ...result, status: 'stale' }
         outcome = 'discarded'
         return
+      }
+      // Default behaviour: write the model's classification immediately. A
+      // category-resolution failure leaves the ready suggestion for manual adopt.
+      if (result.status === 'ready' && (result.candidate?.kind === 'existing' || result.candidate?.kind === 'new')) {
+        try {
+          const applied = this.applySuggestionInDraft(draft, current, result)
+          adoptedCategoryName = applied.targetCategory.name
+          outcome = 'adopted'
+          return
+        } catch {
+          current.suggestion = result
+          current.updatedAt = this.now()
+          outcome = 'ready'
+          return
+        }
       }
       current.suggestion = result
       current.updatedAt = this.now()
       outcome = result.status === 'failed' ? 'failed' : result.status === 'none' ? 'none' : 'ready'
     })
-    return { status: outcome, suggestion: result }
+    return {
+      status: outcome,
+      suggestion: result,
+      ...(adoptedCategoryName !== undefined ? { adoptedCategoryName } : {}),
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1989,6 +2037,47 @@ export class CollectionService {
     if (this.runtime.llm === undefined || this.resolvePresentationModel() === undefined) return
     const ids = data.entries.filter((entry) => needsPresentation(entry.title)).map((entry) => entry.id)
     for (const id of ids) await this.maybeAutoPresent(id)
+  }
+
+  /** Apply pending suggestions and classify older uncategorized content once
+   * automatic categorization is on. This makes the default setting apply to
+   * libraries created before the behaviour changed, without touching manual
+   * choices or repeatedly calling the model for a "none" answer. */
+  private async scheduleAutoClassifications(): Promise<void> {
+    if (this.closed) return
+    const data = this.store.snapshot()
+    if (data.settings.autoSuggest !== true) return
+    const modelAvailable = this.runtime.llm !== undefined && this.resolveSuggestionModel() !== undefined
+    for (const entry of data.entries) {
+      if (entry.categoryId !== null || entry.categorySource !== 'uncategorized') continue
+      const transcriptReady =
+        entry.transcript !== undefined && entry.transcript.state === 'ready' && entry.transcript.text.trim() !== ''
+      const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
+      if (!transcriptReady && caption === '') continue
+      const current = entry.suggestion
+      if (current?.status === 'ready') {
+        await this.store.mutate((draft) => {
+          if (draft.settings.autoSuggest !== true) return
+          const target = draft.entries.find((item) => item.id === entry.id)
+          if (target === undefined || target.categoryId !== null || target.suggestion?.id !== current.id) return
+          if (target.suggestion.status !== 'ready') return
+          try {
+            this.applySuggestionInDraft(draft, target, target.suggestion)
+          } catch {
+            // Leave the suggestion ready for the manual "采用" action.
+          }
+        })
+        continue
+      }
+      if (current?.status === 'generating') {
+        if (modelAvailable) this.requestSuggestion(entry.id)
+        continue
+      }
+      if (current !== undefined) continue
+      if (!modelAvailable) continue
+      const prepared = await this.beginSuggestionPlaceholder(entry.id, false)
+      if (prepared.kind === 'ready') this.requestSuggestion(entry.id)
+    }
   }
 
   private async beginPresentation(
@@ -2434,6 +2523,7 @@ export class CollectionService {
     this.providerTests.clear()
     this.invalidateHealth()
     await this.scheduleAutoPresentations()
+    await this.scheduleAutoClassifications()
     return this.settingsView()
   }
 
@@ -2678,11 +2768,11 @@ export class CollectionService {
     })
     items.push({
       id: 'model',
-      label: '模型（分类建议 / 标题提炼）',
+      label: '模型（自动归类 / 标题提炼）',
       status: modelReady ? 'ok' : 'needs-action',
       message: modelReady
-        ? `跟随 DSH 模型：${model.label ?? ''}（文字稿就绪后自动分类建议；长文案自动提炼标题与摘要）。`
-        : '暂无可用模型：仍可收藏、搜索和手动归类；配置模型后可重新建议或提炼标题。',
+        ? `跟随 DSH 模型：${model.label ?? ''}（内容可用后自动归类；长文案自动提炼标题与摘要）。`
+        : '暂无可用模型：仍可收藏、搜索和手动归类；配置模型后可重新归类或提炼标题。',
       ...(modelReady ? {} : { action: 'open-dsh-models' as const }),
     })
     const maintenance = this.store.snapshot().maintenance
@@ -3619,11 +3709,15 @@ export class CollectionService {
 
   private async stepSuggest(run: TaskRunContext): Promise<StepOutcome> {
     const data = this.store.snapshot()
-    if (!data.settings.autoSuggest) return { state: 'skipped', detail: '已关闭自动分类建议' }
+    if (!data.settings.autoSuggest) return { state: 'skipped', detail: '已关闭自动归类' }
     const entry = data.entries.find((item) => item.id === run.entryId)
     if (entry === undefined) return { state: 'skipped', detail: '收藏已删除' }
-    if (entry.categoryId !== null || entry.categorySource !== 'uncategorized') return { state: 'skipped', detail: '内容已归类或已明确选择未归类，不自动生成建议' }
-    if (entry.transcript === undefined || entry.transcript.state !== 'ready') return { state: 'skipped', detail: '文字稿未就绪，不凭标题猜分类' }
+    if (entry.categoryId !== null || entry.categorySource !== 'uncategorized') {
+      return { state: 'skipped', detail: '内容已归类或已明确选择未归类，不自动归类' }
+    }
+    const transcriptReady = entry.transcript !== undefined && entry.transcript.state === 'ready' && entry.transcript.text.trim() !== ''
+    const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
+    if (!transcriptReady && caption === '') return { state: 'skipped', detail: '没有可用的标题或文字稿，暂时无法自动归类' }
     const prepared = await this.beginSuggestionPlaceholder(entry.id, false)
     if (prepared.kind === 'skipped') return { state: 'skipped', detail: prepared.detail }
     if (prepared.kind === 'unconfigured') {
@@ -3632,19 +3726,27 @@ export class CollectionService {
     const result = await this.runSuggestionGeneration(entry.id, run.signal)
     if (run.signal.aborted || result.status === 'cancelled') return { state: 'cancelled' }
     if (result.status === 'discarded') return { state: 'skipped', detail: '内容已变更或已归类，未采用本次建议' }
+    if (result.status === 'adopted') {
+      return { state: 'done', detail: `已自动归类：${result.adoptedCategoryName ?? '新分类'}（可随时手动更改）` }
+    }
+    if (result.status === 'ready') {
+      const candidate = result.suggestion?.candidate
+      if (candidate?.kind === 'existing') {
+        return { state: 'done', detail: `待确认分类：${candidate.categoryName ?? ''}` }
+      }
+      if (candidate?.kind === 'new') return { state: 'done', detail: `待确认新分类：${candidate.name ?? ''}` }
+      return { state: 'done', detail: '已生成分类建议（待用户确认）' }
+    }
     if (result.status === 'failed') {
       return {
         state: 'failed',
-        detail: '分类建议没有生成成功',
+        detail: '自动归类没有完成',
         error:
           result.suggestion?.error ??
-          makeFailure({ category: 'model-unavailable', message: '暂时没有分类建议。', retryable: true, nextAction: 'settings-models', at: this.now() }),
+          makeFailure({ category: 'model-unavailable', message: '暂时没有完成自动归类。', retryable: true, nextAction: 'settings-models', at: this.now() }),
       }
     }
-    if (result.status === 'none') return { state: 'done', detail: '本次没有可靠的分类建议' }
-    const candidate = result.suggestion?.candidate
-    if (candidate?.kind === 'existing') return { state: 'done', detail: `分类建议：${candidate.categoryName ?? ''}（待用户确认）` }
-    if (candidate?.kind === 'new') return { state: 'done', detail: `建议新分类：${candidate.name ?? ''}（待用户确认）` }
+    if (result.status === 'none') return { state: 'done', detail: '本次没有找到可靠的分类主题' }
     return { state: 'done', detail: '已生成分类建议（待用户确认）' }
   }
 

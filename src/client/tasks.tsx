@@ -46,7 +46,7 @@ function stepLabel(step: TaskStep): string {
     case 'comments':
       return '采集热门评论'
     case 'suggest':
-      return '生成分类建议'
+      return '自动归类'
     default:
       return String(step.key)
   }
@@ -203,7 +203,7 @@ export function TasksDrawer(props: TasksDrawerProps): React.ReactElement {
                 <IconTasks size={30} />
               </div>
               <p className="mcb-empty-title">暂时没有任务</p>
-              <p className="mcb-empty-desc">添加收藏或刷新内容后，读取信息、转写、评论与分类建议的步骤会出现在这里。</p>
+              <p className="mcb-empty-desc">添加收藏或刷新内容后，读取信息、转写、评论与自动归类的步骤会出现在这里。</p>
             </div>
           ) : (
             tasks.map((task) => {

@@ -478,12 +478,27 @@ describe('generateCategorySuggestion (no suggestion)', () => {
     expect(result.error).toBeUndefined()
   })
 
-  it('short-circuits to none without calling the model when there is no transcript', async () => {
+  it('short-circuits to none without calling the model when neither title nor transcript exists', async () => {
     const { llm, requests } = fakeLlm(answer('{"kind":"new","name":"猜的"}'))
-    const result = await generateCategorySuggestion(llm, makeInput({ transcriptText: '   \n  ' }))
+    const result = await generateCategorySuggestion(llm, makeInput({ transcriptText: '   \n  ', title: '  ' }))
     expect(result.status).toBe('none')
     expect(result.candidate).toBeUndefined()
     expect(requests).toHaveLength(0)
+  })
+
+  it('classifies from the platform caption when no transcript is available', async () => {
+    const { llm, requests } = fakeLlm(answer('{"kind":"new","name":"内容方法"}'))
+    const result = await generateCategorySuggestion(
+      llm,
+      makeInput({ transcriptText: '   \n  ', title: '怎样用 AI 做一门小生意' }),
+    )
+    expect(result.status).toBe('ready')
+    expect(result.basis).toBe('caption')
+    expect(result.candidate).toEqual({ kind: 'new', name: '内容方法' })
+    expect(requests).toHaveLength(1)
+    const user = userTextOf(requests[0]!)
+    expect(user).toContain('怎样用 AI 做一门小生意')
+    expect(user).toContain('暂无可用的文字稿')
   })
 })
 
@@ -535,7 +550,7 @@ describe('generateCategorySuggestion (model failures)', () => {
     expect(result.error).toBeDefined()
     expect(result.error!.category).toBe('model-unavailable')
     expect(result.error!.message).toBe('暂时没有分类建议，DSH 模型这次没有给出结果。')
-    expect(result.error!.hint).toBe('可以稍后点「重新建议」，或在设置里检查 DSH 模型。')
+    expect(result.error!.hint).toBe('可以稍后点「重新归类」，或在设置里检查 DSH 模型。')
     expect(result.error!.retryable).toBe(true)
     expect(result.error!.nextAction).toBe('settings-models')
     expect(result.error!.at).toBe('2026-12-14T12:00:00.000Z')

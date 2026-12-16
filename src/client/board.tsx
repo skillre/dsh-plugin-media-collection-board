@@ -74,6 +74,7 @@ import {
   scopePath,
   sortEntries,
   statusParts,
+  statusFilterKind,
   categorySort,
   toSearchScope,
   type EmptyKind,
@@ -228,6 +229,7 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
     <button
       type="button"
       className="mcb-catbtn"
+      data-uncategorized={entry.categoryId === null ? 'true' : undefined}
       aria-label={`更改分类（当前：${categoryName}）`}
       title="更改分类"
       onClick={(event) => {
@@ -301,8 +303,6 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
         <h3 className="mcb-cardtitle">{title}</h3>
         <div className="mcb-cardmeta">
           <span>{props.creatorName}</span>
-          <span className="mcb-dot">·</span>
-          <span>{platformLabel(entry.platform)}</span>
           <span className="mcb-dot">·</span>
           <span>{collected || '日期未知'}</span>
         </div>
@@ -951,7 +951,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     try {
       await api.regenerateSuggestion(entry.suggestion?.id ?? entry.id)
       await refresh()
-      notify('info', '已开始重新生成分类建议')
+      notify('info', '已开始重新自动归类')
     } catch (err) {
       notify('error', errorMessage(err))
     } finally {
@@ -1229,7 +1229,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       return (
         <EmptyState
           title="把收藏变成能读、能搜、能用的资料库"
-          desc="粘贴一条抖音分享链接：收藏看板会保存链接、生成文字稿与分类建议，还能搜索、记笔记、归类、整理标签，或让 DSH 用它分析。"
+          desc="粘贴一条抖音分享链接：收藏看板会保存链接、生成文字稿并自动归类，还能搜索、记笔记、手动调整分类、整理标签，或让 DSH 用它分析。"
           action={
             <>
               <button type="button" className="mcb-btn mcb-btn-primary" onClick={() => setAddOpen(true)}>
@@ -1625,20 +1625,22 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
           >
             <IconMenu />
           </button>
-          <button
-            type="button"
-            className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-nav-toggle"
-            aria-expanded={!navCollapsed}
-            aria-controls="mcb-library-nav"
-            aria-label={navCollapsed ? '展开目录' : '收起目录'}
-            title={navCollapsed ? '展开目录' : '收起目录'}
-            onClick={() => setNavCollapsed((value) => !value)}
-          >
-            <IconSidebar size={15} opened={!navCollapsed} />
-            <span>{navCollapsed ? '展开目录' : '收起目录'}</span>
-          </button>
+          {navCollapsed ? (
+            <button
+              type="button"
+              className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-nav-toggle"
+              aria-expanded={false}
+              aria-controls="mcb-library-nav"
+              aria-label="展开目录"
+              title="展开目录"
+              onClick={() => setNavCollapsed(false)}
+            >
+              <IconSidebar size={15} opened={false} />
+              <span>展开目录</span>
+            </button>
+          ) : null}
           <span className="mcb-brandmark" aria-hidden="true">
-            <IconCardBookmark size={18} />
+            <IconCardBookmark size={19} />
           </span>
           <span className="mcb-brandtext">
             <h1 className="mcb-title">收藏看板</h1>
@@ -1648,7 +1650,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         <div className="mcb-searchwrap">
           <div className="mcb-searchbox">
             <span className="mcb-search-icon">
-              <IconSearch size={15} />
+              <IconSearch size={17} />
             </span>
             <input
               ref={searchRef}
@@ -1784,13 +1786,40 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
           <button
             type="button"
             className="mcb-tree-row mcb-navrow"
-            data-selected={!tagCenterOpen && sameScope(scope, { kind: 'all' }) ? 'true' : undefined}
-            aria-current={!tagCenterOpen && sameScope(scope, { kind: 'all' }) ? 'page' : undefined}
+            data-selected={
+              !tagCenterOpen && sameScope(scope, { kind: 'all' }) && filters.status !== 'incomplete' ? 'true' : undefined
+            }
+            aria-current={
+              !tagCenterOpen && sameScope(scope, { kind: 'all' }) && filters.status !== 'incomplete' ? 'page' : undefined
+            }
             onClick={() => selectScope({ kind: 'all' })}
           >
             <IconFolder size={15} />
             <span className="mcb-tree-name">全部收藏</span>
             <span className="mcb-tree-count">{snapshot.counts?.all ?? allEntries.length}</span>
+          </button>
+          <button
+            type="button"
+            className="mcb-tree-row mcb-navrow"
+            data-selected={
+              !tagCenterOpen && sameScope(scope, { kind: 'all' }) && filters.status === 'incomplete' ? 'true' : undefined
+            }
+            aria-current={
+              !tagCenterOpen && sameScope(scope, { kind: 'all' }) && filters.status === 'incomplete' ? 'page' : undefined
+            }
+            onClick={() => {
+              selectScope({ kind: 'all' })
+              setFilters((prev) => {
+                const next: EntryFilters = { ...prev }
+                if (prev.status === 'incomplete') delete next.status
+                else next.status = 'incomplete'
+                return next
+              })
+            }}
+          >
+            <span className="mcb-tree-dot" aria-hidden="true" />
+            <span className="mcb-tree-name">待整理</span>
+            <span className="mcb-tree-navbadge">{allEntries.filter((entry) => statusFilterKind(entry) === 'incomplete').length}</span>
           </button>
           <button
             type="button"
@@ -1990,6 +2019,26 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
               })}
             </div>
           ) : null}
+          <div className="mcb-tree-footer" aria-label="本地保存说明">
+            <IconCheck size={14} />
+            <div className="mcb-tree-footer-main">
+              <span className="mcb-tree-footer-title">内容只保存在这台设备</span>
+              <span className="mcb-tree-footer-sub">由 DSH 资料库管理 · 不同步</span>
+            </div>
+            {navCollapsed ? null : (
+              <button
+                type="button"
+                className="mcb-iconbtn mcb-tree-collapse"
+                aria-expanded={true}
+                aria-controls="mcb-library-nav"
+                aria-label="收起目录"
+                title="收起目录"
+                onClick={() => setNavCollapsed(true)}
+              >
+                <IconSidebar size={14} opened={true} />
+              </button>
+            )}
+          </div>
         </aside>
         {treeOpen ? (
           <button type="button" className="mcb-tree-scrim" aria-label="关闭分类树" onClick={() => setTreeOpen(false)} />
@@ -2329,7 +2378,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
           }
         >
           <p className="mcb-modal-desc">
-            原来的 {snapshot.migration.categoriesMigrated} 个博主分类已转为全局分类；旧未归类条目保留为“未归类”的明确决定，不会自动重新建议分类。
+            原来的 {snapshot.migration.categoriesMigrated} 个博主分类已转为全局分类；旧未归类条目保留为“未归类”的明确决定，不会自动重新归类。
             已从原始文案中提取 {snapshot.migration.hashtagsExtracted} 个话题标签（词表新增 {snapshot.migration.tagsCreated} 个标签）。AI 内容标签不会在升级时静默调用模型。
           </p>
           {snapshot.migration.duplicateGroups.length > 0 ? (

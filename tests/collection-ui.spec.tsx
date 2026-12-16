@@ -538,24 +538,24 @@ describe('search highlighting', () => {
 describe('suggestion + status wording', () => {
   it('maps suggestion states to one-line text and available actions', () => {
     expect(suggestionView(undefined)).toBeNull()
-    expect(suggestionView(suggestion({ status: 'generating' }))).toMatchObject({ text: '正在想分类…', canAdopt: false })
-    expect(suggestionView(suggestion({ status: 'ready' }))).toMatchObject({ text: '分类建议：商业观察', canAdopt: true })
+    expect(suggestionView(suggestion({ status: 'generating' }))).toMatchObject({ text: '正在自动归类…', canAdopt: false })
+    expect(suggestionView(suggestion({ status: 'ready' }))).toMatchObject({ text: '建议主题：商业观察', canAdopt: true })
     expect(
       suggestionView(suggestion({ status: 'ready', candidate: { kind: 'new', name: '内容方法' } })),
     ).toMatchObject({ text: '建议新分类：内容方法', canAdopt: true })
     expect(suggestionView(suggestion({ status: 'ready', candidate: { kind: 'none' } }))).toMatchObject({
-      text: '暂时没有建议',
+      text: '没有可自动归类的主题',
       canAdopt: false,
     })
     expect(suggestionView(suggestion({ status: 'stale' }))).toMatchObject({
-      text: '文字稿变了，旧建议已过期',
+      text: '内容变了，旧分类建议已过期',
       canRegenerate: true,
     })
     expect(suggestionView(suggestion({ status: 'failed' }))).toMatchObject({
-      text: '暂时没有分类建议',
+      text: '暂时没有自动归类结果',
       canRegenerate: true,
     })
-    expect(suggestionView(suggestion({ status: 'none' }))).toMatchObject({ text: '暂时没有建议' })
+    expect(suggestionView(suggestion({ status: 'none' }))).toMatchObject({ text: '没有可自动归类的主题' })
     expect(suggestionView(suggestion({ status: 'adopted' }))).toBeNull()
   })
 
@@ -733,7 +733,7 @@ describe('BoardPage smoke', () => {
     expect(document.querySelector('.mcb-brand .mcb-brandmark')).not.toBeNull()
     expect(document.querySelector('.mcb-search-kbd')?.textContent).toBe('⌘ K')
     expect(document.querySelector('.mcb-card .mcb-cover-duration')?.textContent).toBe('07:45')
-    expect(screen.getByText('分类建议：商业观察')).toBeTruthy()
+    expect(screen.getByText('建议主题：商业观察')).toBeTruthy()
     expect(screen.getByText('文字稿就绪')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '打开收藏：一条测试收藏' }))
@@ -910,7 +910,7 @@ describe('Settings / tasks / add-content smoke', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '模型与智能' }))
     await screen.findByText('智能分析由 DSH 原生对话提供，模型在对话中选择。')
-    expect(screen.getByLabelText('新内容生成分类建议')).toBeTruthy()
+    expect(screen.getByLabelText('新内容自动归类')).toBeTruthy()
     expect(screen.getByLabelText('文字稿就绪后自动整理 AI 标签')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '数据与临时媒体' }))
@@ -1131,7 +1131,8 @@ describe('layered title presentation UI', () => {
     await screen.findByRole('button', { name: /让 DSH 分析/ })
     expect(screen.getAllByText('如何搭建 AI 一人公司').length).toBeGreaterThan(0)
     expect(screen.getByText('作者讲自己把上下文扩到全部信息、把做事方式改成雇 AI 跑工作流。')).toBeTruthy()
-    expect(screen.getByText(/AI 提炼 · 基于原始文案/)).toBeTruthy()
+    expect(screen.getByText('AI 提炼')).toBeTruthy()
+    expect(screen.getByText(/基于原始文案/)).toBeTruthy()
     expect(screen.queryByTestId('original-caption')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /原始文案/ }))
@@ -1223,15 +1224,14 @@ describe('client entry registration', () => {
 })
 
 describe('category contrast contract', () => {
-  it('uses the category-inverting foreground for filled primary and danger buttons', () => {
-    // DSH's brand and error fills invert between light and dark categories. A literal
-    // white foreground disappears on the near-white dark-category brand fill, so both
-    // filled button variants must use a category token for their text colour instead.
-    for (const selector of ['.mcb-btn-primary', '.mcb-btn-danger']) {
-      const rule = MCB_CSS.split('\n').find((line) => line.startsWith(selector + ' {'))
-      expect(rule, selector + ' rule exists').toBeTruthy()
-      expect(rule).toContain('color: var(--dsw-alias-bg-base)')
-      expect(rule).not.toMatch(/color:\s*(?:#fff(?:fff)?|white)\b/i)
+  it('uses the pen-derived on-accent foreground for filled primary and danger buttons', () => {
+    for (const [selector, foreground] of [
+      ['.mcb-btn-primary', '--mcb-on-accent'],
+      ['.mcb-btn-danger', '--mcb-on-danger'],
+    ] as const) {
+      const rules = MCB_CSS.split('\n').filter((line) => line.startsWith(selector + ' {'))
+      expect(rules.some((rule) => rule.includes(`color: var(${foreground})`)), selector + ' uses palette foreground').toBe(true)
+      expect(rules.every((rule) => !/color:\s*(?:#fff(?:fff)?|white)\b/i.test(rule))).toBe(true)
     }
   })
 })
@@ -1253,17 +1253,23 @@ describe('dynamic island toast contract', () => {
 })
 
 describe('editorial UI redesign contract', () => {
-  it('layers the paper surfaces from DSH category tokens and keeps reading/mobile states explicit', () => {
-    expect(MCB_CSS).toContain('--mcb-panel: color-mix(in srgb, var(--dsw-alias-bg-base) 96%, var(--dsw-alias-label-primary));')
-    expect(MCB_CSS).toContain('--mcb-accent: var(--dsw-alias-brand-primary);')
+  it('reproduces the pen palette and geometry, with dark-mode tokens and a scrolling reading body', () => {
+    expect(MCB_CSS).toContain('--mcb-panel: #FAFAF7;')
+    expect(MCB_CSS).toContain('--mcb-sidebar: #EDF0E9;')
+    expect(MCB_CSS).toContain('--mcb-accent: #1C5B4F;')
+    expect(MCB_CSS).toContain('--mcb-accent-soft: #E3EFEA;')
+    expect(MCB_CSS).toContain('body[data-ds-dark-theme] .mcb-page')
     expect(MCB_CSS).toContain('--mcb-font-display:')
     expect(MCB_CSS).toContain('.mcb-brandmark')
     expect(MCB_CSS).toContain('.mcb-detail-title')
     expect(MCB_CSS).toContain('@media (max-width: 1779px)')
+    expect(MCB_CSS).toContain('@media (min-width: 1480px) and (max-width: 1779px)')
     expect(MCB_CSS).toContain('@media (max-width: 920px)')
     expect(MCB_CSS).toContain('@media (max-width: 640px)')
-    // palette values stay theme-driven; raw colours are limited to scrims/shadows
-    expect(MCB_CSS).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+    expect(MCB_CSS).toContain('.mcb-detail-body { flex: 1 1 auto; min-height: 0; overflow-y: auto;')
+    expect(MCB_CSS).toContain('.mcb-tabpanel { flex: none;')
+    expect(MCB_CSS).toContain('font-size: 16px;')
+    expect(MCB_CSS).toContain('width: 486px;')
   })
 })
 

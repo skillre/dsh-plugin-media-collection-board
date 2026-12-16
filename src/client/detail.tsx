@@ -12,6 +12,9 @@ import {
   IconArrowLeft,
   IconChat,
   IconClose,
+  IconCollapse,
+  IconCopy,
+  IconExpand,
   IconExternal,
   IconMore,
   IconRefresh,
@@ -387,7 +390,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       await api.regenerateSuggestion(id)
       await onChanged()
       reload()
-      props.notify('ok', '已开始重新生成分类建议')
+      props.notify('ok', '已开始重新自动归类')
     } catch (err) {
       setActionError(errorMessage(err))
     } finally {
@@ -670,9 +673,9 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   const activePres = activePresentation(entry)
   const rawTitle = entry?.title?.trim() ?? ''
   const shownTitle = entry ? entryTitle(entry) : ''
-  const canPresent = entry ? needsPresentation(entry.title) : false
-  const captionDiffers = rawTitle !== '' && rawTitle !== shownTitle
   const presentation = entry?.presentation
+  const canPresent = entry ? needsPresentation(entry.title) || activePres !== undefined || presentation !== undefined : false
+  const captionDiffers = rawTitle !== '' && rawTitle !== shownTitle
 
   const tagState = entry?.tagState
   const activeTagItems = (entry?.tags ?? []).flatMap((binding) => {
@@ -786,7 +789,10 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   ) : null
 
   const moreItems: MenuItemDef[] = [
-    { key: 'category', label: '更改分类', onSelect: () => setCategoryOpen(true) },
+    { key: 'new', label: '开始新对话', onSelect: () => void startConversation('analyze') },
+    { key: 'ask', label: '就这条视频提问…', onSelect: () => void startConversation('ask') },
+    { key: 'related', label: '查看相关分析', onSelect: scrollToRelated },
+    { key: 'category', label: '更改分类', onSelect: () => setCategoryOpen(true), separatorBefore: true },
     {
       key: 'refresh',
       label: refreshState === 'busy' ? '刷新内容中…' : '刷新内容',
@@ -811,12 +817,6 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       danger: true,
       separatorBefore: true,
     },
-  ]
-
-  const analysisItems: MenuItemDef[] = [
-    { key: 'new', label: '开始新对话', onSelect: () => void startConversation('analyze') },
-    { key: 'ask', label: '就这条视频提问…', onSelect: () => void startConversation('ask') },
-    { key: 'related', label: '查看相关分析', onSelect: scrollToRelated },
   ]
 
   // ---- transcript tab ----
@@ -1396,15 +1396,18 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
             <button type="button" className="mcb-btn mcb-btn-ghost mcb-btn-sm mcb-detail-back" onClick={onClose}>
               <IconArrowLeft size={14} /> 返回列表
             </button>
+            <span className="mcb-detail-eyebrow" aria-hidden="true">READING  /  资料库</span>
           </div>
           <div className="mcb-detail-toprow-right">
             <button
               type="button"
-              className="mcb-btn mcb-btn-ghost mcb-btn-sm"
+              className="mcb-iconbtn"
+              aria-label={expanded ? '收起阅读' : '展开阅读'}
+              title={expanded ? '收起阅读' : '展开阅读'}
               aria-pressed={expanded}
               onClick={props.onToggleExpanded}
             >
-              {expanded ? '收起阅读' : '展开阅读'}
+              {expanded ? <IconCollapse size={16} /> : <IconExpand size={16} />}
             </button>
             <button type="button" className="mcb-iconbtn" aria-label="关闭详情" title="关闭详情 (Esc)" onClick={onClose}>
               <IconClose />
@@ -1417,9 +1420,10 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
             {activePres?.summary ? <p className="mcb-detail-summary">{activePres.summary}</p> : null}
             {canPresent ? (
               <div className="mcb-presentation-row">
+                {activePres ? <span className="mcb-ai-chip">AI 提炼</span> : null}
                 <span className="mcb-presentation-note">
                   {activePres
-                    ? `AI 提炼 · 基于原始文案${activePres.sourceTruncated ? '（仅取前 4000 字）' : ''} · ${activePres.modelLabel}`
+                    ? `基于原始文案${activePres.sourceTruncated ? '（仅取前 4000 字）' : ''} · ${activePres.modelLabel}`
                     : presentation?.status === 'generating'
                       ? '正在提炼标题与摘要…'
                       : presentation?.status === 'failed'
@@ -1464,13 +1468,6 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
                 <IconChat size={14} />
                 {analysisBusy ? '正在打开对话…' : conversations.length > 0 ? '继续分析' : '让 DSH 分析'}
               </button>
-              <MenuTrigger
-                label={<IconMore />}
-                menuLabel="分析选项"
-                ariaLabel="分析选项"
-                className="mcb-btn mcb-btn-ghost mcb-btn-sm"
-                items={analysisItems}
-              />
               <button
                 type="button"
                 className="mcb-iconbtn mcb-star"
@@ -1483,16 +1480,24 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
               >
                 <IconStar filled={entry.starred} />
               </button>
-              <span style={{ flex: '1 1 auto' }} />
+              <button
+                type="button"
+                className="mcb-iconbtn"
+                aria-label="复制原文链接"
+                title="复制原文链接"
+                onClick={() => {
+                  void copyText(entry.url).then((ok) => {
+                    props.notify(ok ? 'ok' : 'error', ok ? '已复制原文链接' : '复制原文链接失败')
+                  })
+                }}
+              >
+                <IconCopy size={16} />
+              </button>
               <MenuTrigger
-                label={
-                  <React.Fragment>
-                    <IconMore size={14} /> 更多
-                  </React.Fragment>
-                }
+                label={<IconMore size={16} />}
                 menuLabel="更多操作"
                 ariaLabel="更多操作"
-                className="mcb-btn"
+                className="mcb-iconbtn"
                 items={moreItems}
               />
             </div>
@@ -1532,7 +1537,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           onConfirm={() => void confirmDelete()}
         >
           <p className="mcb-modal-desc">
-            将从本机删除这条收藏保存的文字稿、评论快照、分类建议与「我的笔记」，并移除它与分析对话的关联。
+            将从本机删除这条收藏保存的文字稿、评论快照、分类记录与「我的笔记」，并移除它与分析对话的关联。
             DSH 中已有的分析会话会保留，也不会删除原视频。删除后无法恢复。
           </p>
           <p className="mcb-hint-text">条目：{entryTitle(entry)}</p>

@@ -245,6 +245,8 @@ export interface CommentSnapshot {
 
 export type SuggestionKind = 'existing' | 'new' | 'none'
 export type SuggestionStatus = 'generating' | 'ready' | 'stale' | 'adopted' | 'dismissed' | 'none' | 'failed'
+/** Material the classifier actually used. Caption is the fallback when no transcript exists. */
+export type SuggestionBasis = 'transcript' | 'caption'
 
 export interface SuggestionCandidate {
   kind: SuggestionKind
@@ -268,6 +270,8 @@ export interface CategorySuggestion {
   model: string
   modelLabel: string
   reasoningEffort?: string
+  /** Omitted on records written before caption fallback existed; treat as transcript. */
+  basis?: SuggestionBasis
   /** True when the model was only given the leading part of a long transcript. */
   transcriptTruncated?: boolean
   error?: Failure
