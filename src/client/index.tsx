@@ -4,8 +4,8 @@
  * Registers three surfaces on the plugin's own Fiber:
  * - `sidebar.panellist` — the left-sidebar entry (a list slot);
  * - `main` — the board page keyed by the same panel id;
- * - `conversation.input.dock` — the compact "来源资料卡" card, rendered only
- *   when the current DSH session is linked to a collection entry / range.
+ * - `conversation.session.header.utilities` — a compact return icon, rendered
+ *   only when the current DSH session is linked to a collection entry / range.
  *
  * The module imports nothing but `react` from the browser module table; every
  * relative import is bundled by `scripts/build-client.mjs`. All registrations
@@ -13,11 +13,11 @@
  */
 
 import React from 'react'
-import type { ClientContext, ConversationDockProps, Disposer } from './contracts.js'
+import type { ClientContext, ConversationHeaderUtilityProps, Disposer } from './contracts.js'
 import { PANEL_ID } from '../types.js'
 import { createApi } from './api.js'
 import { BoardPage } from './board.js'
-import { ConversationDockCard } from './dock.js'
+import { ConversationReturnButton } from './return-button.js'
 import { IconCardBookmark } from './icons.js'
 
 /** Services this module cannot run without. */
@@ -26,8 +26,8 @@ export const inject = ['slots', 'locale', 'connection']
 const NS = 'media-collection-board'
 const SIDEBAR_SLOT = 'sidebar.panellist'
 const MAIN_SLOT = 'main'
-const DOCK_SLOT = 'conversation.input.dock'
-const DOCK_ID = 'media-collection-context'
+const RETURN_SLOT = 'conversation.session.header.utilities'
+const RETURN_ID = 'media-collection-return'
 
 const DICTIONARIES: Record<string, Record<string, string>> = {
   zh: {
@@ -99,14 +99,14 @@ export function apply(ctx: ClientContext): void {
 
   ctx.effect(
     () =>
-      ctx.slots.inject(DOCK_SLOT, () =>
+      ctx.slots.inject(RETURN_SLOT, () =>
         ctx.slots.register(
-          { name: DOCK_SLOT, id: DOCK_ID, order: 20 },
-          (dockProps: ConversationDockProps) => (
-            <ConversationDockCard api={api} ctx={ctx} sessionId={dockProps?.sessionId} />
+          { name: RETURN_SLOT, id: RETURN_ID, order: 20 },
+          (headerProps: ConversationHeaderUtilityProps) => (
+            <ConversationReturnButton api={api} ctx={ctx} sessionId={headerProps?.sessionId} />
           ),
         ),
       ),
-    'media-collection-board conversation dock',
+    'media-collection-board conversation header return',
   )
 }

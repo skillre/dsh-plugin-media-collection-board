@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createCollectionRoute } from '../src/transport.js'
 import { importOne, makeTestEnv, waitFor, type TestEnv } from './helpers.js'
 
@@ -137,5 +140,52 @@ describe('collection transport', () => {
     const tasks = await post(route, envelope({ action: 'snapshot' }))
     const taskList = (tasks.json.result as { ok: true; value: { tasks: { state: string }[] } }).value.tasks
     expect(taskList[0]!.state).toBe('succeeded')
+  })
+
+  it('binds, prepares and links a collection conversation through the exact route', async () => {
+    const e = await env()
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'mcb-transport-workdir-')))
+    cleanups.push(async () => {
+      await rm(root, { recursive: true, force: true })
+    })
+    const workspaces = new Map<string, { id: string; path: string; title?: string }>()
+    e.runtime.getWorkspaceRegistry = () => ({
+      async resolveByPath(path: string) {
+        return [...workspaces.values()].find((item) => item.path === path)
+      },
+      async create(path: string, title?: string) {
+        const existing = [...workspaces.values()].find((item) => item.path === path)
+        if (existing) return existing
+        const made = { id: `ws-${workspaces.size + 1}`, path, ...(title ? { title } : {}) }
+        workspaces.set(made.id, made)
+        return made
+      },
+    })
+    const route = createCollectionRoute(e.service)
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+
+    const bound = await post(route, envelope({ action: 'bindConversationWorkspace', root }))
+    expect((bound.json.result as { ok: true; value: { workspace: { root: string } } }).value.workspace.root).toBe(root)
+
+    const scope = { kind: 'entry', entryId }
+    const prepared = await post(route, envelope({ action: 'prepareConversationWorkspace', scope }))
+    const value = (prepared.json.result as {
+      ok: true
+      value: { bound: true; preparationId: string; workspaceId?: string; cwd: string; mode: string }
+    }).value
+    expect(value.bound).toBe(true)
+    expect(value.workspaceId).toBe('ws-1')
+    expect(value.mode).toBe('workspace')
+
+    const linked = await post(
+      route,
+      envelope({ action: 'linkConversation', sessionId: 'transport-session', preparationId: value.preparationId }),
+    )
+    expect((linked.json.result as { ok: true; value: { link: { sessionId: string; workDirectory?: { root: string } } } }).value.link)
+      .toMatchObject({ sessionId: 'transport-session', workDirectory: { root } })
+
+    const found = await post(route, envelope({ action: 'getConversationLink', sessionId: 'transport-session' }))
+    expect((found.json.result as { ok: true; value: { link: { sessionId: string } } }).value.link.sessionId).toBe('transport-session')
   })
 })

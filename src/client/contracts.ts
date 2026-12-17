@@ -13,8 +13,8 @@
  *   SessionReference exposes `binding.session.prompt(content, mode)`.
  * - `ctx.uiWorkspace.openSession(sessionId)` selects a native conversation.
  * - `ctx.layout.selectPanel(id)` switches the main panel.
- * - `conversation.input.dock` is a list slot with session scope; its owner props
- *   include `sessionId` and `useSession`.
+ * - `conversation.session.header.utilities` is a session-scoped list slot; its
+ *   standard props include `sessionId`.
  *
  * The bundles never import Harness Client packages; these local interfaces are
  * the whole dependency surface. A mismatch degrades the feature, never the
@@ -89,6 +89,7 @@ export interface SessionsLike {
 
 export interface UiWorkspaceLike {
   openSession(target: string): void
+  pickDirectory?(): Promise<string | null>
 }
 
 export interface LayoutLike {
@@ -108,9 +109,7 @@ export interface ClientContext {
   effect(callback: () => Disposer | void, label?: string): Disposer
 }
 
-/** Props the shell passes to a `conversation.input.dock` entry (subset we use). */
-export interface ConversationDockProps {
+/** Props the shell passes to a `conversation.session.header.utilities` entry. */
+export interface ConversationHeaderUtilityProps {
   readonly sessionId?: string
-  readonly useSession?: <T>(selector: (value: { readonly running?: boolean; readonly openState?: string }) => T) => T
-  readonly useSessions?: unknown
 }

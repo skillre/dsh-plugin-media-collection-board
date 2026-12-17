@@ -37,6 +37,8 @@ export interface SettingsPageProps {
   onBack: () => void
   onChanged: () => void | Promise<void>
   onAddContent?: () => void
+  /** Host directory picker when the client service is available. */
+  pickDirectory?: () => Promise<string | null>
 }
 
 const GROUPS: { id: SettingsGroupId; label: string; sub: string; eyebrow: string; desc: string }[] = [
@@ -225,6 +227,15 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const [cleanupNotice, setCleanupNotice] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null)
 
+  // ---- conversation working directory ----
+  const [workspaceDraft, setWorkspaceDraft] = React.useState(settings.conversationWorkspace?.root ?? '')
+  const [workspaceBusy, setWorkspaceBusy] = React.useState(false)
+  const [workspaceNotice, setWorkspaceNotice] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+
+  React.useEffect(() => {
+    setWorkspaceDraft(snapshot.settings.conversationWorkspace?.root ?? '')
+  }, [snapshot.settings.conversationWorkspace?.root])
+
   // ---- models ----
   const [modelSave, setModelSave] = React.useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [modelError, setModelError] = React.useState('')
@@ -236,6 +247,53 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
       setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 2000)
     } else {
       setHealthNotice({ tone: 'error', text: '复制失败，请手动选择文本复制。' })
+    }
+  }
+
+  const bindWorkspaceRoot = async (rootArg?: string): Promise<void> => {
+    if (workspaceBusy) return
+    const root = (rootArg ?? workspaceDraft).trim()
+    if (root === '') {
+      setWorkspaceNotice({ tone: 'error', text: '请填写对话工作目录的绝对路径，或使用「选择目录…」。' })
+      return
+    }
+    setWorkspaceBusy(true)
+    setWorkspaceNotice(null)
+    try {
+      const result = await api.bindConversationWorkspace(root)
+      if (result.workspace?.root) setWorkspaceDraft(result.workspace.root)
+      setWorkspaceNotice({ tone: 'ok', text: '已绑定对话工作目录。之后的收藏对话会使用它；已有对话和目录不会移动。' })
+      await props.onChanged()
+    } catch (err) {
+      setWorkspaceNotice({ tone: 'error', text: errorMessage(err) })
+    } finally {
+      setWorkspaceBusy(false)
+    }
+  }
+
+  const chooseWorkspaceRoot = async (): Promise<void> => {
+    if (!props.pickDirectory || workspaceBusy) return
+    try {
+      const picked = await props.pickDirectory()
+      if (picked) await bindWorkspaceRoot(picked)
+    } catch (err) {
+      setWorkspaceNotice({ tone: 'error', text: errorMessage(err) })
+    }
+  }
+
+  const clearWorkspaceRoot = async (): Promise<void> => {
+    if (workspaceBusy) return
+    setWorkspaceBusy(true)
+    setWorkspaceNotice(null)
+    try {
+      await api.clearConversationWorkspace()
+      setWorkspaceDraft('')
+      setWorkspaceNotice({ tone: 'ok', text: '已解除绑定。已有对话、工作目录和 DSH 工作区都保留。' })
+      await props.onChanged()
+    } catch (err) {
+      setWorkspaceNotice({ tone: 'error', text: errorMessage(err) })
+    } finally {
+      setWorkspaceBusy(false)
     }
   }
 
@@ -1058,11 +1116,87 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     const lastCleanup = maintenance?.lastCleanupAt ?? health?.lastCleanupAt
     const leftover = maintenance?.leftoverCount ?? health?.leftoverCount ?? 0
     const dir = snapshot.dataDir || '（未知数据目录）'
+    const boundWorkspace = settings.conversationWorkspace
     return (
       <React.Fragment>
+        <section className="mcb-card-block" aria-label="对话工作目录">
+          <div className="mcb-block-head">
+            <h3>对话工作目录</h3>
+            {workspaceBusy ? <span className="mcb-hint-text">保存中…</span> : null}
+          </div>
+          <p className="mcb-hint-text">
+            绑定一个本机目录后，从收藏或收藏范围新建 DSH 分析对话时，会在这个目录的「收藏看板」命名空间内按来源和分类创建对应子目录，并在该工作目录里建立会话。只影响之后新建的对话；已有对话、DSH 工作区和文件不会移动或删除。
+          </p>
+          <div className="mcb-kv">
+            <span>当前绑定：</span>
+            <code className="mcb-code">{boundWorkspace?.root ?? '未绑定'}</code>
+            {boundWorkspace ? (
+              <button
+                type="button"
+                className="mcb-textbtn"
+                onClick={() => void copyKey('conversationRoot', boundWorkspace.root)}
+              >
+                <IconCopy size={12} /> {copiedKey === 'conversationRoot' ? '已复制' : '复制路径'}
+              </button>
+            ) : null}
+          </div>
+          <label className="mcb-field">
+            <span className="mcb-field-label">目录绝对路径</span>
+            <input
+              className="mcb-input"
+              aria-label="对话工作目录路径"
+              value={workspaceDraft}
+              disabled={workspaceBusy}
+              onChange={(event) => setWorkspaceDraft(event.target.value)}
+              placeholder="/Users/你/收藏对话"
+            />
+          </label>
+          <div className="mcb-actions">
+            {props.pickDirectory ? (
+              <button
+                type="button"
+                className="mcb-btn mcb-btn-sm"
+                disabled={workspaceBusy}
+                onClick={() => void chooseWorkspaceRoot()}
+              >
+                选择目录…
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mcb-btn mcb-btn-sm mcb-btn-primary"
+              disabled={workspaceBusy}
+              onClick={() => void bindWorkspaceRoot()}
+            >
+              绑定此目录
+            </button>
+            {boundWorkspace ? (
+              <button
+                type="button"
+                className="mcb-btn mcb-btn-sm"
+                disabled={workspaceBusy}
+                onClick={() => void clearWorkspaceRoot()}
+              >
+                解除绑定
+              </button>
+            ) : null}
+          </div>
+          <p className="mcb-hint-text">
+            用到的结构目录会登记为 DSH 工作区；同一「渠道 + 博主 + 分类」的收藏共享一个目录。博主或分类改名不会自动搬目录。未绑定时仍可按 DSH 默认方式分析。
+          </p>
+          {workspaceNotice ? (
+            <p
+              className={workspaceNotice.tone === 'error' ? 'mcb-error-text' : 'mcb-ok-text'}
+              role={workspaceNotice.tone === 'error' ? 'alert' : 'status'}
+            >
+              {workspaceNotice.text}
+            </p>
+          ) : null}
+        </section>
+
         <section className="mcb-card-block" aria-label="数据存储">
           <h3>本机资料库</h3>
-          <p className="mcb-hint-text">资料库只保存文字稿、评论快照与笔记，不保存视频或音频。全部数据保存在本机 DSH 数据目录内，不做跨设备同步。</p>
+          <p className="mcb-hint-text">资料库只保存文字稿、评论快照与笔记，不保存视频或音频。全部数据保存在本机 DSH 数据目录内，按来源分目录存放，不做跨设备同步。</p>
           <div className="mcb-kv">
             <span>数据目录：</span>
             <code className="mcb-code">{dir}</code>

@@ -15,6 +15,7 @@ import { CollectionService, type CollectionRuntime, type ResolvedModelRef } from
 import { createCollectionRoute, type HostConnection } from './transport.js'
 import { createCollectionApprovalHandler, createCollectionToolDefinitions, type CollectionToolDefinition } from './tools.js'
 import { DOUYIN_MOBILE_USER_AGENT, resolveDouyinVideo } from './ingest/douyin.js'
+import type { ConversationWorkspaceRegistry } from './workdirs.js'
 
 export { Config, resolveConfig, resolveDataDir }
 export const name = 'skillre-media-collection-board'
@@ -166,6 +167,9 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
         await credentials.unset(ref)
       }
     },
+    get getWorkspaceRegistry() {
+      return () => getService<ConversationWorkspaceRegistry>(ctx, 'workspaceRegistry')
+    },
     get llm(): CollectionRuntime['llm'] {
       const service = getService<LlmFace>(ctx, 'llm')
       if (service?.stream === undefined) return undefined
@@ -215,7 +219,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
 
   ctx.effect(() => () => {
     service.close()
-    void store.close().catch(() => undefined)
+    return store.close().catch(() => undefined)
   }, 'media-collection-board lifetime')
 
   ctx.effect(

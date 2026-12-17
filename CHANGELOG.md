@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- **按来源分区的资料库（schema 3）**：条目落在 `sources/<渠道>/creators/<博主>/entries/<条目>/`，元数据、文字稿、展示摘要和评论快照分开保存；分类、标签、设置、任务、会话关联各自独立。`manifest.json` 与 `journal/` 提供提交点和启动恢复，修改一条笔记不再重写整库。
+- **旧资料库迁移**：首次启动把 v1/v2 `library.json` 备份到 `backups/` 后迁移为 v3；分片先写稳、manifest 最后成为提交点。之后若出现误降级留下的 `library.json`，会移到 `backups/` 而不会覆盖 v3 分片。迁移不删除旧备份，但回退到 0.4.x 需要手动恢复备份（会丢失迁移后的新写入）。
+- **对话工作目录**：「设置 → 数据与临时媒体 → 对话工作目录」可绑定或解绑根目录（支持 DSH 原生目录选择器，也可手动输入绝对路径）。新建收藏对话时，Host 在 `<root>/收藏看板/` 内按「渠道 → 博主 → 分类」等结构建立目录，登记为 DSH 工作区，再用一次性准备凭据关联会话；标签/搜索/筛选不新增目录，同一结构目录复用工作区，改名不自动搬目录，用户删除的 DSH 工作区不自动重建。旧对话仍只按 `sessionId` 打开。
+- **紧凑回跳入口**：已关联会话只在 DSH `conversation.session.header.utilities` 显示一个 28px 图标按钮，返回对应条目或范围；未关联会话不渲染任何节点。输入框上方的 `conversation.input.dock` 来源卡已移除。
+
+### Changed
+
+- 「让 DSH 分析」「问这份收藏」的新建流程改为「准备目录/凭据 → 创建会话 → 关联 → 发开场消息 → 打开」；目录或工作区准备失败时不创建会话，`session/workspace-attach-failed` 中已经创建的会话会被保留并如实提示未分组。
+- 设置页「数据与临时媒体」显示按来源分片的存储说明，并新增对话工作目录设置；资料库根目录仍由 DSH profile / `dataDir` 决定。
+- `src/client/conversation.ts` 会优先按 Host 准备的 `workspaceId` 创建会话，用户已移除工作区时才回退为带 `cwd` 的未分组会话。
+
+### Verified
+
+- `npm run check` 通过：Host + Client 类型检查、**21 个测试文件 / 581 项测试**、构建、`publint` 与 `npm pack --dry-run`。
+- 新增覆盖：来源分片与只写变更分片、提交点/journal 恢复、v2→v3 迁移及误降级、背景迁移；工作目录映射（含未识别/缺失分类、标签归一）、绑定校验、准备凭据一次性/过期/重绑定失效、删除与手动加回工作区、`workspace-attach-failed`、旧未绑定流程；会话标题栏入口的未关联/切换会话/重试与设置页绑定/解绑。
+- 隔离 `DSH_HOME` 的 0.3.0-rc.3 `mcbcheck2` web profile 装入本次 tarball 后启动成功，插件在临时 profile 内生成 schema 3 的 `manifest.json` 与 `catalogs/*.json`；未触碰用户自己的 DSH profile。
+
 ## 0.4.2
 
 ### Fixed

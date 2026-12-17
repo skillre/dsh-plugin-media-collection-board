@@ -11,7 +11,7 @@ export const PLUGIN_ID = 'skillre-media-collection-board'
 export const PANEL_ID = 'media-collection-board'
 export const ENDPOINT = 'media-collection'
 export const ROUTE_PATH = `/api/${ENDPOINT}`
-export const LIBRARY_SCHEMA_VERSION = 2
+export const LIBRARY_SCHEMA_VERSION = 3
 /** Every credential reference this plugin owns starts with this valid POSIX prefix. */
 export const CREDENTIAL_PREFIX = 'MEDIA_COLLECTION_BOARD_'
 /** Pre-fix prefix. The ':' can never be part of a DSH CredentialRef. */
@@ -437,6 +437,49 @@ export type ConversationScope =
   | { kind: 'entry'; entryId: string }
   | { kind: 'collection'; scope: CollectionScope }
 
+/** A path snapshot captured when a conversation was created. */
+export interface ConversationWorkDirectory {
+  root: string
+  /** POSIX-style path relative to the bound root, e.g. 收藏看板/来源/douyin/... */
+  relativePath: string
+}
+
+export interface ConversationWorkspaceBinding {
+  root: string
+  boundAt: string
+}
+
+/** Plugin-owned mapping from a logical directory node to one bound root. */
+export interface ConversationDirectoryRecord {
+  root: string
+  nodeKey: string
+  relativePath: string
+  displayTitle: string
+  /** Current DSH workspace id, when the plugin knows one. */
+  workspaceId?: string
+  /** True once a DSH workspace existed for this directory; lets us respect later deletion. */
+  workspaceSeen: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** One-shot proof that a new conversation was prepared by this Host. */
+export interface ConversationPreparation {
+  id: string
+  scope: ConversationScope
+  title: string
+  root: string
+  relativePath: string
+  cwd: string
+  /** Set when the conversation should be created inside an attached workspace. */
+  workspaceId?: string
+  mode: 'workspace' | 'cwd'
+  createdAt: string
+  expiresAt: string
+  consumedAt?: string
+  consumedBySessionId?: string
+}
+
 /** The tree node that scopes "问这份收藏" — never the search/filter set. */
 export interface CollectionScope {
   kind: 'all' | 'uncategorized' | 'channel' | 'creator' | 'category' | 'tag'
@@ -457,6 +500,8 @@ export interface ConversationLink {
   title: string
   createdAt: string
   lastOpenedAt: string
+  /** Present on conversations created after the working-directory feature. */
+  workDirectory?: ConversationWorkDirectory
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +553,8 @@ export interface Settings {
   tempMedia: {
     autoCleanup: true
   }
+  /** User-selected root for collection conversation working directories. */
+  conversationWorkspace?: ConversationWorkspaceBinding
 }
 
 export interface MaintenanceState {
@@ -927,11 +974,9 @@ export interface TestProviderRequest {
   providerId: string
 }
 
-export interface LinkConversationRequest {
-  sessionId: string
-  scope: ConversationScope
-  title: string
-}
+export type LinkConversationRequest =
+  | { sessionId: string; preparationId: string }
+  | { sessionId: string; scope: ConversationScope; title: string }
 
 export interface LinkConversationResponse {
   link: ConversationLink
@@ -949,6 +994,54 @@ export interface ConversationContextResponse {
   /** The minimal message that starts the conversation; undefined for ask-mode. */
   openingMessage?: string
   completeness: string
+}
+
+export interface BindConversationWorkspaceRequest {
+  root: string
+}
+
+export interface BindConversationWorkspaceResponse {
+  workspace: ConversationWorkspaceBinding | null
+}
+
+export interface ConversationDestinationRequest {
+  scope: ConversationScope
+}
+
+export interface ConversationDestinationResponse {
+  bound: boolean
+  root?: string
+  relativePath?: string
+  absolutePath?: string
+  title?: string
+  workspaceTitle?: string
+}
+
+export interface PrepareConversationWorkspaceRequest {
+  scope: ConversationScope
+}
+
+export type PrepareConversationWorkspaceResponse =
+  | { bound: false }
+  | {
+      bound: true
+      preparationId: string
+      title: string
+      scope: ConversationScope
+      workDirectory: ConversationWorkDirectory
+      cwd: string
+      mode: 'workspace' | 'cwd'
+      workspaceId?: string
+      workspaceTitle: string
+      notice?: string
+    }
+
+export interface GetConversationLinkRequest {
+  sessionId: string
+}
+
+export interface GetConversationLinkResponse {
+  link: ConversationLink | null
 }
 
 export interface RefreshHealthRequest {

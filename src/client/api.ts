@@ -70,6 +70,17 @@ export interface CollectionApi {
     signal?: AbortSignal,
   ): Promise<CollectionResult<'conversationContext'>>
   listConversations(signal?: AbortSignal): Promise<ListConversationsResponse>
+  getConversationLink(sessionId: string, signal?: AbortSignal): Promise<CollectionResult<'getConversationLink'>>
+  bindConversationWorkspace(root: string, signal?: AbortSignal): Promise<CollectionResult<'bindConversationWorkspace'>>
+  clearConversationWorkspace(signal?: AbortSignal): Promise<CollectionResult<'clearConversationWorkspace'>>
+  conversationDestination(
+    req: CollectionPayload<'conversationDestination'>,
+    signal?: AbortSignal,
+  ): Promise<CollectionResult<'conversationDestination'>>
+  prepareConversationWorkspace(
+    req: CollectionPayload<'prepareConversationWorkspace'>,
+    signal?: AbortSignal,
+  ): Promise<CollectionResult<'prepareConversationWorkspace'>>
 }
 
 function isRpcResult<T>(value: unknown): value is RpcResult<T> {
@@ -335,6 +346,21 @@ export function createApi(connection: ClientConnectionLike, lifetimeSignal: Abor
     async listConversations(signal) {
       const value = await call('listConversations', undefined, signal)
       return { conversations: Array.isArray(value?.conversations) ? value.conversations : [] }
+    },
+    async getConversationLink(sessionId, signal) {
+      return call('getConversationLink', { sessionId }, signal)
+    },
+    async bindConversationWorkspace(root, signal) {
+      return call('bindConversationWorkspace', { root }, signal)
+    },
+    async clearConversationWorkspace(signal) {
+      return call('clearConversationWorkspace', undefined, signal)
+    },
+    async conversationDestination(req, signal) {
+      return call('conversationDestination', req, signal)
+    },
+    async prepareConversationWorkspace(req, signal) {
+      return call('prepareConversationWorkspace', req, signal)
     },
   }
 }

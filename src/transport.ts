@@ -103,11 +103,22 @@ const actionSchemas: Record<CollectionAction, z.ZodTypeAny> = {
   testProvider: z.object({ action: z.literal('testProvider'), providerId: id }).strict(),
   refreshHealth: z.object({ action: z.literal('refreshHealth'), check: z.enum(['all', 'collection', 'transcription']).optional() }).strict(),
   cleanupTemp: z.object({ action: z.literal('cleanupTemp') }).strict(),
-  linkConversation: z.object({ action: z.literal('linkConversation'), sessionId: id, scope: loose, title: z.string().min(1).max(400) }).strict(),
+  linkConversation: z
+    .union([
+      z.object({ action: z.literal('linkConversation'), sessionId: id, preparationId: id }).strict(),
+      z.object({ action: z.literal('linkConversation'), sessionId: id, scope: loose, title: z.string().min(1).max(400) }).strict(),
+    ]),
   conversationContext: z
     .object({ action: z.literal('conversationContext'), entryId: id.optional(), scope: loose.optional() })
     .strict(),
   listConversations: z.object({ action: z.literal('listConversations') }).strict(),
+  getConversationLink: z.object({ action: z.literal('getConversationLink'), sessionId: id }).strict(),
+  bindConversationWorkspace: z
+    .object({ action: z.literal('bindConversationWorkspace'), root: z.string().min(1).max(4096) })
+    .strict(),
+  clearConversationWorkspace: z.object({ action: z.literal('clearConversationWorkspace') }).strict(),
+  conversationDestination: z.object({ action: z.literal('conversationDestination'), scope: loose }).strict(),
+  prepareConversationWorkspace: z.object({ action: z.literal('prepareConversationWorkspace'), scope: loose }).strict(),
 }
 
 function json(body: unknown, status = 200): Response {
@@ -217,6 +228,16 @@ async function dispatch(service: CollectionService, action: CollectionAction, pa
       return service.conversationContext(payload as never)
     case 'listConversations':
       return service.listConversations()
+    case 'getConversationLink':
+      return service.getConversationLink({ sessionId: String(payload['sessionId']) })
+    case 'bindConversationWorkspace':
+      return service.bindConversationWorkspace({ root: String(payload['root']) })
+    case 'clearConversationWorkspace':
+      return service.clearConversationWorkspace()
+    case 'conversationDestination':
+      return service.conversationDestination(payload as never)
+    case 'prepareConversationWorkspace':
+      return service.prepareConversationWorkspace(payload as never)
     default:
       throw new ServiceError('invalid-request', '未知的收藏看板操作。')
   }

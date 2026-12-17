@@ -19,6 +19,8 @@ import {
   isManagedCredentialRef,
   type AdoptSuggestionRequest,
   type AdoptSuggestionResponse,
+  type BindConversationWorkspaceRequest,
+  type BindConversationWorkspaceResponse,
   type CapabilityId,
   type ChannelCapabilityView,
   type CollectionScope,
@@ -28,7 +30,11 @@ import {
   type ConfirmImportResponse,
   type ConversationContextRequest,
   type ConversationContextResponse,
+  type ConversationDestinationRequest,
+  type ConversationDestinationResponse,
+  type ConversationDirectoryRecord,
   type ConversationLink,
+  type ConversationPreparation,
   type ConversationScope,
   type Creator,
   type DeleteEntryResponse,
@@ -45,6 +51,8 @@ import {
   type HealthSnapshot,
   type ImportCandidate,
   type ImportPick,
+  type GetConversationLinkRequest,
+  type GetConversationLinkResponse,
   type LibrarySnapshot,
   type LinkConversationRequest,
   type MaintenanceState,
@@ -52,6 +60,8 @@ import {
   type MergeCategoriesResponse,
   type ModelCatalogView,
   type PreviewImportResponse,
+  type PrepareConversationWorkspaceRequest,
+  type PrepareConversationWorkspaceResponse,
   type ProviderStatus,
   type RefreshEntryRequest,
   type RegenerateEntryTagsRequest,
@@ -74,8 +84,19 @@ import {
   type TranscriptView,
   type TranscriptionProviderConfig,
   type UpdateSettingsRequest,
+  type ConversationWorkspaceBinding,
 } from './types.js'
 import { LibraryStore, type LibraryData } from './store.js'
+import {
+  WorkdirError,
+  absoluteConversationDirectory,
+  coerceConversationScope,
+  ensureConversationDirectory,
+  resolveConversationNode,
+  validateConversationWorkspaceRoot,
+  type ConversationWorkspaceRegistry,
+  type ResolvedConversationNode,
+} from './workdirs.js'
 import {
   canonicalKeyFor,
   classifyUrl,
@@ -153,6 +174,8 @@ export interface CollectionRuntime {
   /** Virtual clock/backoff knob for tests. */
   retryDelayMs?: number
   onTaskFinished?: (task: TaskRecord) => void
+  /** Lazily resolved optional DSH workspace-registry service. */
+  getWorkspaceRegistry?: () => ConversationWorkspaceRegistry | undefined
 }
 
 export class ServiceError extends Error {
@@ -352,6 +375,7 @@ export class CollectionService {
   private cachedHealth: HealthSnapshot | undefined
   private healthAt = 0
   private closed = false
+  private workdirChain: Promise<unknown> = Promise.resolve()
 
   constructor(store: LibraryStore, runtime: CollectionRuntime = {}) {
     this.store = store
@@ -2882,7 +2906,304 @@ export class CollectionService {
     return searchLibrary(this.store.snapshot(), req)
   }
 
+  private workdirServiceError(error: unknown): ServiceError {
+    if (error instanceof ServiceError) return error
+    if (error instanceof WorkdirError) return new ServiceError(error.code, error.message)
+    return new ServiceError('internal', error instanceof Error ? error.message : String(error))
+  }
+
+  private withWorkdirLock<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.workdirChain.then(operation, operation)
+    this.workdirChain = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  private conversationTitleForScope(data: LibraryData, scope: ConversationScope): string {
+    if (scope.kind === 'entry') {
+      const entry = data.entries.find((item) => item.id === scope.entryId)
+      if (entry === undefined) throw new ServiceError('not-found', '原收藏已删除，资料不再可用。')
+      return `分析 · ${displayHeadline(entry)}`
+    }
+    return `问这份收藏 · ${this.scopeLabel(data, scope.scope)}`
+  }
+
+  async bindConversationWorkspace(req: BindConversationWorkspaceRequest): Promise<BindConversationWorkspaceResponse> {
+    let root: string
+    try {
+      root = await validateConversationWorkspaceRoot(req.root, this.store.dataDir)
+    } catch (error) {
+      throw this.workdirServiceError(error)
+    }
+    const now = this.now()
+    let workspace: ConversationWorkspaceBinding | undefined
+    await this.store.mutate((draft) => {
+      workspace = { root, boundAt: now }
+      draft.settings.conversationWorkspace = workspace
+      // A binding change invalidates preparations that have not been linked.
+      draft.conversationPreparations = draft.conversationPreparations.filter(
+        (preparation) => preparation.consumedAt !== undefined,
+      )
+    })
+    return { workspace: workspace as ConversationWorkspaceBinding }
+  }
+
+  async clearConversationWorkspace(): Promise<BindConversationWorkspaceResponse> {
+    await this.store.mutate((draft) => {
+      delete draft.settings.conversationWorkspace
+      draft.conversationPreparations = draft.conversationPreparations.filter(
+        (preparation) => preparation.consumedAt !== undefined,
+      )
+    })
+    return { workspace: null }
+  }
+
+  async conversationDestination(req: ConversationDestinationRequest): Promise<ConversationDestinationResponse> {
+    try {
+      const scope = coerceConversationScope(req.scope)
+      const data = this.store.snapshot()
+      const node = resolveConversationNode(data, scope)
+      const binding = data.settings.conversationWorkspace
+      if (binding === undefined) return { bound: false }
+      const record = data.conversationDirectories.find(
+        (item) => item.root === binding.root && item.nodeKey === node.nodeKey,
+      )
+      const relativePath = record?.relativePath ?? node.relativePath
+      return {
+        bound: true,
+        root: binding.root,
+        relativePath,
+        absolutePath: absoluteConversationDirectory(binding.root, relativePath),
+        title: node.label,
+        workspaceTitle: node.workspaceTitle,
+      }
+    } catch (error) {
+      throw this.workdirServiceError(error)
+    }
+  }
+
+  async prepareConversationWorkspace(
+    req: PrepareConversationWorkspaceRequest,
+  ): Promise<PrepareConversationWorkspaceResponse> {
+    return this.withWorkdirLock(async () => {
+      try {
+        const scope = coerceConversationScope(req.scope)
+        const data = this.store.snapshot()
+        const binding = data.settings.conversationWorkspace
+        if (binding === undefined) return { bound: false }
+        const node = resolveConversationNode(data, scope)
+        const record = data.conversationDirectories.find(
+          (item) => item.root === binding.root && item.nodeKey === node.nodeKey,
+        )
+        const relativePath = record?.relativePath ?? node.relativePath
+        const cwd = await ensureConversationDirectory(binding.root, relativePath)
+
+        const registry = this.runtime.getWorkspaceRegistry?.()
+        if (
+          registry === undefined ||
+          typeof registry.create !== 'function' ||
+          typeof registry.resolveByPath !== 'function'
+        ) {
+          throw new ServiceError('unsupported', '当前 DSH 无法登记对话工作区，未创建会话。请先升级或检查 DSH 工作区功能。')
+        }
+
+        let workspaceId: string | undefined
+        let mode: 'workspace' | 'cwd' = 'cwd'
+        let notice: string | undefined
+        let resolvedWorkspace: { id: string } | undefined
+        try {
+          resolvedWorkspace = await registry.resolveByPath(cwd)
+        } catch (error) {
+          throw new ServiceError(
+            'conflict',
+            `无法确认目录的 DSH 工作区：${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+        if (resolvedWorkspace !== undefined) {
+          workspaceId = resolvedWorkspace.id
+          mode = 'workspace'
+        } else if (record === undefined || record.workspaceSeen === false) {
+          try {
+            const created = await registry.create(cwd, node.workspaceTitle)
+            workspaceId = created.id
+            mode = 'workspace'
+          } catch (error) {
+            throw new ServiceError(
+              'conflict',
+              `目录已准备好，但无法在 DSH 登记工作区：${error instanceof Error ? error.message : String(error)}`,
+            )
+          }
+        } else {
+          // The plugin has registered this directory before, but DSH no longer
+          // knows it (or the user replaced it). Respect that removal: do not
+          // silently re-register; the cwd still works as an ungrouped session.
+          mode = 'cwd'
+          notice = '该目录的 DSH 工作区登记已被移除；对话会在正确的工作目录中创建，但不会重新加入工作区分组。'
+        }
+
+        const now = this.now()
+        const timestamp = Date.parse(now)
+        const expiresAt = new Date((Number.isFinite(timestamp) ? timestamp : Date.now()) + 15 * 60 * 1000).toISOString()
+        const title = this.conversationTitleForScope(data, scope)
+        const preparationId = this.newId('prep')
+        const workDirectory = { root: binding.root, relativePath }
+        const preparation: ConversationPreparation = {
+          id: preparationId,
+          scope: structuredClone(scope),
+          title,
+          root: binding.root,
+          relativePath,
+          cwd,
+          ...(workspaceId !== undefined ? { workspaceId } : {}),
+          mode,
+          createdAt: now,
+          expiresAt,
+        }
+
+        await this.store.mutate((draft) => {
+          const currentBinding = draft.settings.conversationWorkspace
+          if (
+            currentBinding === undefined ||
+            currentBinding.root !== binding.root ||
+            currentBinding.boundAt !== binding.boundAt
+          ) {
+            throw new ServiceError('conflict', '对话工作目录绑定已改变，请重新点击分析。')
+          }
+          let directory = draft.conversationDirectories.find(
+            (item) => item.root === binding.root && item.nodeKey === node.nodeKey,
+          )
+          if (directory === undefined) {
+            directory = {
+              root: binding.root,
+              nodeKey: node.nodeKey,
+              relativePath,
+              displayTitle: node.label,
+              ...(workspaceId !== undefined ? { workspaceId } : {}),
+              workspaceSeen: mode === 'workspace',
+              createdAt: now,
+              updatedAt: now,
+            }
+            draft.conversationDirectories.push(directory)
+          } else {
+            directory.displayTitle = node.label
+            directory.updatedAt = now
+            directory.workspaceSeen = directory.workspaceSeen || mode === 'workspace'
+            if (workspaceId !== undefined) directory.workspaceId = workspaceId
+            else delete directory.workspaceId
+          }
+          const cutoff = (Number.isFinite(timestamp) ? timestamp : Date.now()) - 24 * 60 * 60 * 1000
+          draft.conversationPreparations = draft.conversationPreparations.filter((item) => {
+            if (item.consumedAt !== undefined) return Date.parse(item.consumedAt) >= cutoff
+            return Date.parse(item.expiresAt) >= (Number.isFinite(timestamp) ? timestamp : Date.now())
+          })
+          draft.conversationPreparations.push(preparation)
+          draft.conversationPreparations = draft.conversationPreparations.slice(-200)
+        })
+
+        return {
+          bound: true,
+          preparationId,
+          title,
+          scope,
+          workDirectory,
+          cwd,
+          mode,
+          ...(workspaceId !== undefined ? { workspaceId } : {}),
+          workspaceTitle: node.workspaceTitle,
+          ...(notice !== undefined ? { notice } : {}),
+        }
+      } catch (error) {
+        throw this.workdirServiceError(error)
+      }
+    })
+  }
+
+  async getConversationLink(req: GetConversationLinkRequest): Promise<GetConversationLinkResponse> {
+    if (typeof req.sessionId !== 'string' || req.sessionId.trim() === '') {
+      throw new ServiceError('invalid-request', '缺少会话 ID。')
+    }
+    const link = this.store.snapshot().conversations.find((item) => item.sessionId === req.sessionId)
+    return { link: link !== undefined ? structuredClone(link) : null }
+  }
+
   async linkConversation(req: LinkConversationRequest): Promise<{ link: ConversationLink }> {
+    if ('preparationId' in req) {
+      return this.linkPreparedConversation(req.sessionId, req.preparationId)
+    }
+    return this.linkConversationLegacy(req)
+  }
+
+  private async linkPreparedConversation(
+    sessionId: string,
+    preparationId: string,
+  ): Promise<{ link: ConversationLink }> {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new ServiceError('invalid-request', '缺少会话 ID。')
+    }
+    if (typeof preparationId !== 'string' || preparationId.trim() === '') {
+      throw new ServiceError('invalid-request', '缺少会话准备凭据。')
+    }
+    let link: ConversationLink | undefined
+    const now = this.now()
+    await this.store.mutate((draft) => {
+      const preparation = draft.conversationPreparations.find((item) => item.id === preparationId)
+      if (preparation === undefined) {
+        throw new ServiceError('not-found', '新建对话的准备信息已失效，请重新点击分析。')
+      }
+      const existing = draft.conversations.find((item) => item.sessionId === sessionId)
+      if (preparation.consumedBySessionId !== undefined) {
+        if (preparation.consumedBySessionId !== sessionId) {
+          throw new ServiceError('conflict', '这段对话的准备凭据已被另一个会话使用。')
+        }
+        if (existing === undefined) {
+          throw new ServiceError('conflict', '这段对话的来源关联已不存在，请重新开始分析。')
+        }
+        link = existing
+        return
+      }
+      if (preparation.consumedAt !== undefined) {
+        throw new ServiceError('conflict', '这段对话的准备凭据已被使用。')
+      }
+      if (Date.parse(preparation.expiresAt) < Date.parse(now)) {
+        throw new ServiceError('conflict', '新建对话的准备已过期，请重新点击分析。')
+      }
+      try {
+        resolveConversationNode(draft, preparation.scope)
+      } catch (error) {
+        throw this.workdirServiceError(error)
+      }
+      const workDirectory = { root: preparation.root, relativePath: preparation.relativePath }
+      if (existing !== undefined) {
+        existing.scope = preparation.scope
+        existing.title = preparation.title.trim().slice(0, 200)
+        existing.lastOpenedAt = now
+        existing.workDirectory = workDirectory
+        link = existing
+      } else {
+        link = {
+          id: this.newId('conv'),
+          sessionId,
+          scope: preparation.scope,
+          title: preparation.title.trim().slice(0, 200),
+          createdAt: now,
+          lastOpenedAt: now,
+          workDirectory,
+        }
+        draft.conversations.push(link)
+      }
+      preparation.consumedAt = now
+      preparation.consumedBySessionId = sessionId
+    })
+    return { link: link as ConversationLink }
+  }
+
+  private async linkConversationLegacy(req: {
+    sessionId: string
+    scope: ConversationScope
+    title: string
+  }): Promise<{ link: ConversationLink }> {
     if (typeof req.sessionId !== 'string' || req.sessionId.trim() === '') throw new ServiceError('invalid-request', '缺少会话 ID。')
     if (typeof req.title !== 'string' || req.title.trim() === '') throw new ServiceError('invalid-request', '缺少会话标题。')
     const scope = req.scope

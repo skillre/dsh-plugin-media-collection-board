@@ -142,7 +142,9 @@ describe('credential reference names', () => {
       // Valid refs from other namespaces are never touched.
       expect(credentials.get('DEEPSEEK_API_KEY')).toBe('other-plugin-secret')
 
-      const disk = JSON.parse(await readFile(join(e.dataDir, 'library.json'), 'utf8')) as LibraryData
+      const disk = JSON.parse(await readFile(join(e.dataDir, 'settings.json'), 'utf8')) as {
+        settings: LibraryData['settings']
+      }
       expect(disk.settings.transcription.providers[0]!.credentialRef).toBe('MEDIA_COLLECTION_BOARD_SILICONFLOW')
       expect(disk.settings.collection.external?.credentialRef).toBe('MEDIA_COLLECTION_BOARD_EXT')
 

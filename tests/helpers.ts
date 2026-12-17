@@ -137,12 +137,13 @@ export interface TestEnvOptions {
   setup?: (runtime: CollectionRuntime) => void
   /** Write fixtures (for example a legacy library.json) before the store opens. */
   beforeOpen?: (dataDir: string) => void | Promise<void>
+  durable?: boolean
 }
 
 export async function makeTestEnv(options: TestEnvOptions = {}): Promise<TestEnv> {
   const dataDir = await mkdtemp(join(tmpdir(), 'media-collection-board-test-'))
   await options.beforeOpen?.(dataDir)
-  const store = await LibraryStore.open({ dataDir })
+  const store = await LibraryStore.open({ dataDir, durable: options.durable === true })
   let clock = Date.UTC(2026, 11, 14, 13, 0, 0)
   const now = (): string => new Date(clock++).toISOString()
   const tick = now

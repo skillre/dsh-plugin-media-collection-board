@@ -43,7 +43,7 @@ v0.3 功能优化方案见 [`docs/功能优化方案-v0.3.md`](docs/功能优化
 - **DSH 原生能力**：
   - 只读工具 `collection_tree`、`collection_search`、`collection_read_entry`、`collection_preview_import`；
   - 写入工具 `collection_import_selected`、`collection_organize`、`collection_refresh`，全部经宿主 `tools/pre-execute` 的确认界面（`ask`）批准；无删除/凭据工具；
-  - 「让 DSH 分析」「问这份收藏」创建真正的 DSH 会话并带资料卡；会话上方 `conversation.input.dock` 显示来源卡与「返回看板」。
+  - 「让 DSH 分析」「问这份收藏」创建真正的 DSH 会话并带资料卡；已关联会话只在标题栏工具区显示一个紧凑的回跳图标（不再占用输入框上方）；可在「设置 → 数据与临时媒体 → 对话工作目录」中绑定根目录，按收藏的来源/分类层级在对应 DSH 工作区创建对话。
 - **设置**：采集与转写 / 模型与智能 / 数据与临时媒体 / 运行环境；健康摘要、重新检测、测试转写服务、密钥只写不回显、立即清理临时媒体。
 
 ## 兼容性
@@ -67,9 +67,10 @@ v0.3 功能优化方案见 [`docs/功能优化方案-v0.3.md`](docs/功能优化
 
 ## 数据与权限边界
 
-- **一份档案一份库**：默认 `$DSH_PROFILE_DIR/media-collection-board/`（否则 `$DSH_HOME/media-collection-board/`，最后 `~/.dsh/media-collection-board/`）。可用插件行 `config.dataDir`（绝对路径或 `~/…`）覆盖。跨工作区、跨会话共用同一份。数据文件是 `library.json`（原子写入，损坏时保留 `library.json.corrupt-*` 备份）。
+- **一份档案一份库**：默认 `$DSH_PROFILE_DIR/media-collection-board/`（否则 `$DSH_HOME/media-collection-board/`，最后 `~/.dsh/media-collection-board/`）。可用插件行 `config.dataDir`（绝对路径或 `~/…`）覆盖。跨工作区、跨会话共用同一份。数据按来源分目录存放：`sources/<渠道>/creators/<博主>/entries/<条目>/` 保存该条目的元数据、版本化文字稿与评论快照，`catalogs/`、`tasks/`、`settings.json`、`manifest.json` 各自存放；多文件修改走暂存与 manifest 提交点，启动时自动恢复未完成事务。旧版 `library.json` 首次启动会备份到 `backups/` 后迁移为 schema 3，不再作为运行数据；损坏的分片会单独保留为 `*.corrupt-*`。
+- **对话工作目录**：在插件设置中选择一个本机目录后，只有新分析对话才会用到它。插件只在该目录的 `收藏看板/` 命名空间内按「渠道 → 博主 → 分类」创建层级并登记为 DSH 工作区；标签、搜索词和筛选不产生目录。同一结构目录复用工作区，博主/分类改名不自动搬目录，解除绑定或删除收藏都不删除目录、工作区或 DSH 会话。未绑定时不创建目录，继续使用 DSH 默认位置。DSH 会话记录始终由 DSH 自己保存。
 - **不保存视频或音频**：只在 `<dataDir>/tmp/<taskId>/` 临时下载、抽音频；任务成功/失败/取消都会清理，启动时清理遗留。资料库只保存文字稿、评论快照与笔记。
-- **凭据**：只经 DSH `ctx.credentials` 读写；引用名必须是以 `MEDIA_COLLECTION_BOARD_` 开头、仅含字母/数字/下划线的合法环境变量式名称（DSH CredentialRef 规则 `^[A-Za-z_][A-Za-z0-9_]*$`）；`library.json`、页面、工具参数与错误日志中不出现密钥。设置页密钥输入为密码型且保存后不回显。
+- **凭据**：只经 DSH `ctx.credentials` 读写；引用名必须是以 `MEDIA_COLLECTION_BOARD_` 开头、仅含字母/数字/下划线的合法环境变量式名称（DSH CredentialRef 规则 `^[A-Za-z_][A-Za-z0-9_]*$`）；资料库分片与 `settings.json`、页面、工具参数及错误日志中不出现密钥。设置页密钥输入为密码型且保存后不回显。
 - **外部请求**：抖音分享页/短链/ttwid 注册（由内置采集触发）；转写服务地址（由你启用的转写服务触发）；DSH 模型（主题建议 / 长文案标题与摘要 / 原生对话）；可选的抖音首页可达性检测。不会把内容悄悄发送到未说明的第三方。
 - **删除**：删收藏只删本地条目、文字稿、快照、建议与会话关联，不删 DSH 会话，也不删原始视频。删主题不删收藏。没有删除工具。
 

@@ -222,6 +222,14 @@ function fakeApi(snapshot: LibrarySnapshot, detail?: EntryDetail | null): Collec
     getEntry: vi.fn(async (id: string) => ({ detail: detail && detail.entry.id === id ? detail : null })),
     search: vi.fn(async (req: { query: string; scope: unknown }) => ({ query: req.query, scope: req.scope, items: [], total: 0 })),
     listConversations: vi.fn(async () => ({ conversations: [] })),
+    getConversationLink: vi.fn(async () => ({ link: null })),
+    bindConversationWorkspace: vi.fn(async (root: string) => ({
+      workspace: { root, boundAt: '2026-12-14T13:00:00.000Z' },
+    })),
+    clearConversationWorkspace: vi.fn(async () => ({ workspace: null })),
+    conversationDestination: vi.fn(async () => ({ bound: false })),
+    prepareConversationWorkspace: vi.fn(async () => ({ bound: false })),
+    linkConversation: vi.fn(async () => ({ link: { id: 'link-1' } })),
     updateEntry: vi.fn(async () => ({ entry: snapshot.entries[0] })),
     previewImport: vi.fn(async () => ({ candidates: [], needsChoice: false })),
     confirmImport: vi.fn(async () => ({ entries: [], createdIds: [], existingIds: [], taskIds: [] })),
@@ -924,6 +932,43 @@ describe('Settings / tasks / add-content smoke', () => {
     await screen.findByText('收藏看板')
   })
 
+  it('binds a conversation working directory from the data settings', async () => {
+    const snap = makeSnapshot()
+    const api = fakeApi(snap)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    fireEvent.click(screen.getByRole('button', { name: '数据与临时媒体' }))
+    await screen.findByRole('heading', { level: 3, name: '对话工作目录' })
+    expect(screen.getByText(/只影响之后新建的对话/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('对话工作目录路径'), {
+      target: { value: '/Users/demo/收藏对话' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '绑定此目录' }))
+    await waitFor(() => expect(api.bindConversationWorkspace).toHaveBeenCalledWith('/Users/demo/收藏对话'))
+    expect(screen.getByText(/已绑定对话工作目录/)).toBeTruthy()
+  })
+
+  it('clears an existing conversation working directory from settings', async () => {
+    const snap = makeSnapshot()
+    snap.settings = {
+      ...snap.settings,
+      conversationWorkspace: { root: '/Users/demo/收藏对话', boundAt: '2026-12-14T13:00:00.000Z' },
+    }
+    const api = fakeApi(snap)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    fireEvent.click(screen.getByRole('button', { name: '数据与临时媒体' }))
+    await screen.findByRole('heading', { level: 3, name: '对话工作目录' })
+    expect(screen.getByText('/Users/demo/收藏对话')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '解除绑定' }))
+    await waitFor(() => expect(api.clearConversationWorkspace).toHaveBeenCalled())
+    expect(screen.getByText(/已解除绑定/)).toBeTruthy()
+  })
+
   it('creates new custom transcription providers with a valid DSH credential ref', async () => {
     const api = fakeApi(makeSnapshot())
     render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
@@ -1169,7 +1214,7 @@ describe('layered title presentation UI', () => {
 })
 
 describe('client entry registration', () => {
-  it('registers sidebar, main and conversation dock through ctx.effect', () => {
+  it('registers sidebar, main and the conversation header return entry through ctx.effect', () => {
     const registered: { slot: string; options: Record<string, unknown>; component: unknown }[] = []
     const localeCalls: { ns: string; locales: Record<string, Record<string, string>> }[] = []
     const effects: string[] = []
@@ -1206,13 +1251,21 @@ describe('client entry registration', () => {
 
     apply(ctx)
 
-    expect(registered.map((entry) => entry.slot)).toEqual(['sidebar.panellist', 'main', 'conversation.input.dock'])
+    expect(registered.map((entry) => entry.slot)).toEqual([
+      'sidebar.panellist',
+      'main',
+      'conversation.session.header.utilities',
+    ])
     const sidebar = registered[0]
     expect(sidebar.options).toMatchObject({ name: 'sidebar.panellist', id: PANEL_ID, order: 40 })
     expect(typeof sidebar.options.label).toBe('function')
     expect((sidebar.options.label as () => string)()).toBe('收藏看板')
     expect(registered[1].options).toMatchObject({ name: 'main', key: PANEL_ID })
-    expect(registered[2].options).toMatchObject({ name: 'conversation.input.dock', id: 'media-collection-context', order: 20 })
+    expect(registered[2].options).toMatchObject({
+      name: 'conversation.session.header.utilities',
+      id: 'media-collection-return',
+      order: 20,
+    })
     expect(typeof registered[2].component).toBe('function')
     expect(localeCalls[0].ns).toBe('media-collection-board')
     expect(localeCalls[0].locales.zh.nav).toBe('收藏看板')

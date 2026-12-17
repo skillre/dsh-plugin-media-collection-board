@@ -292,3 +292,25 @@ export function IconCardBookmark(props: IconProps): React.ReactElement {
     </svg>
   )
 }
+
+/** Compact return-to-collection mark: a bookmark with a leftward return arrow. */
+export function IconCollectionReturn(props: IconProps): React.ReactElement {
+  const size = props.size ?? 16
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M2 7.1h5.2M4.6 4.5 2 7.1l2.6 2.6" />
+      <path d="M8.2 2.3h5.3v11.4L10.85 11.6 8.2 13.7z" />
+    </svg>
+  )
+}

@@ -528,11 +528,14 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
       setAnalysisBusy(false)
       await onChanged()
       reload()
+      const notices: string[] = []
+      if (res.notice) notices.push(res.notice)
       if (!res.opened) {
-        setSessionNotice(
+        notices.push(
           `已创建并关联 DSH 对话「${res.title}」，但当前界面无法自动打开。请在 DSH 对话列表中找到它（会话 ${res.sessionId}）。`,
         )
       }
+      setSessionNotice(notices.join(' '))
     } catch (err) {
       setAnalysisBusy(false)
       setAnalysisError(errorMessage(err))

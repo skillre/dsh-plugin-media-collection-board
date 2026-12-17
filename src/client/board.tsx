@@ -701,10 +701,10 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
     return () => clearTimeout(timer)
   }, [notice])
 
-  // ---- navigation intents from the conversation dock ----
+  // ---- navigation intents from the conversation header entry ----
   React.useEffect(() => {
     const applyIntent = (intent: BoardNavIntent | null): void => {
-      if (!intent || !intent.entryId) return
+      if (!intent || (!intent.entryId && !intent.scope)) return
       try {
         closeMenuSafely()
       } catch {
@@ -715,7 +715,17 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       setAddOpen(false)
       setFocusHint(null)
       setExpanded(false)
-      setSelectedId(intent.entryId)
+      if (intent.scope) {
+        setScope(toSearchScope(intent.scope))
+        setTagCenterOpen(false)
+        setSelectedTagIds([])
+        setTagMatch('any')
+        setSearchAll(false)
+        setTreeOpen(false)
+        setSelectedId(intent.entryId ?? null)
+      } else if (intent.entryId) {
+        setSelectedId(intent.entryId)
+      }
     }
     applyIntent(consumeBoardIntent())
     const unsubscribe = subscribeBoardIntent((intent) => applyIntent(intent))
@@ -1082,8 +1092,10 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       if (!res.opened) {
         notify(
           'info',
-          `已创建并关联 DSH 对话「${res.title}」，但当前界面无法自动打开，请在 DSH 对话列表中找到它（会话 ${res.sessionId}）。`,
+          `${res.notice ? `${res.notice} ` : ''}已创建并关联 DSH 对话「${res.title}」，但当前界面无法自动打开，请在 DSH 对话列表中找到它（会话 ${res.sessionId}）。`,
         )
+      } else if (res.notice) {
+        notify('info', res.notice)
       }
     } catch (err) {
       setAskBusy(false)
@@ -1601,6 +1613,11 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
           initialGroup={settingsGroup}
           onBack={() => setSettingsOpen(false)}
           onChanged={refresh}
+          pickDirectory={(() => {
+            const ui = boardServices(ctx).uiWorkspace
+            if (!ui || typeof ui.pickDirectory !== 'function') return undefined
+            return () => ui.pickDirectory!()
+          })()}
           onAddContent={() => {
             setSettingsOpen(false)
             setAddOpen(true)

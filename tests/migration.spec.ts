@@ -100,7 +100,7 @@ describe('v1 → v2 migration', () => {
     const store = await LibraryStore.open({ dataDir: dir, now: () => FIXED })
     try {
       const data = store.snapshot()
-      expect(data.schemaVersion).toBe(2)
+      expect(data.schemaVersion).toBe(3)
       expect(data.migrationReport).toBeTruthy()
       const report = data.migrationReport!
       expect(report.categoriesMigrated).toBe(2)
@@ -143,9 +143,13 @@ describe('v1 → v2 migration', () => {
       expect(entryById.get('e3')!.tags).toHaveLength(1)
       expect(data.settings.autoTag).toBe(true)
 
-      const onDisk = JSON.parse(await readFile(join(dir, 'library.json'), 'utf8')) as { schemaVersion: number; themes?: unknown }
-      expect(onDisk.schemaVersion).toBe(2)
-      expect(onDisk.themes).toBeUndefined()
+      const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as { schemaVersion: number }
+      expect(manifest.schemaVersion).toBe(3)
+      expect(existsSync(join(dir, 'library.json'))).toBe(false)
+      const categories = JSON.parse(await readFile(join(dir, 'catalogs', 'categories.json'), 'utf8')) as {
+        categories: { name: string }[]
+      }
+      expect(categories.categories.map((category) => category.name).sort()).toEqual(['商业观察（乙）', '商业观察（甲）'].sort())
     } finally {
       await store.close()
     }

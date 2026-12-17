@@ -11,8 +11,8 @@
  */
 export const MCB_CSS = `
 .mcb-page { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.55; overflow: hidden; -webkit-font-smoothing: antialiased; }
-.mcb-page *, .mcb-page *::before, .mcb-page *::after, .mcb-dock, .mcb-dock *, .mcb-dock *::before, .mcb-dock *::after { box-sizing: border-box; }
-.mcb-page button, .mcb-page input, .mcb-page select, .mcb-page textarea, .mcb-dock button { font: inherit; }
+.mcb-page *, .mcb-page *::before, .mcb-page *::after, .mcb-return, .mcb-return * { box-sizing: border-box; }
+.mcb-page button, .mcb-page input, .mcb-page select, .mcb-page textarea, .mcb-return button { font: inherit; }
 .mcb-page input[type="checkbox"], .mcb-page input[type="radio"] { accent-color: var(--dsw-alias-brand-primary); }
 .mcb-page a { color: var(--dsw-alias-brand-primary); }
 
@@ -164,7 +164,7 @@ export const MCB_CSS = `
 .mcb-match { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; line-height: 1.6; color: var(--dsw-alias-label-primary); }
 .mcb-match-field { flex: none; display: inline-block; min-width: 44px; padding: 0 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); text-align: center; }
 .mcb-match-snippet { min-width: 0; overflow-wrap: anywhere; }
-.mcb-page mark, .mcb-dock mark { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.mcb-page mark { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* ---- empty / loading ---- */
 .mcb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 46px 20px 40px; text-align: center; color: var(--dsw-alias-label-secondary); }
@@ -287,14 +287,12 @@ export const MCB_CSS = `
 .mcb-option-tag { font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .mcb-seg-inline { display: flex; flex-wrap: wrap; gap: 4px; }
 
-/* ---- dock card ---- */
-.mcb-dock { width: 100%; }
-.mcb-dockcard { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }
-.mcb-dockmain { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 180px; }
-.mcb-docktitle { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcb-docksub { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.mcb-dockactions { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; }
-.mcb-dock button { font: inherit; }
+/* ---- session header return entry ---- */
+.mcb-return { display: inline-flex; align-items: center; flex: none; }
+.mcb-return-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; line-height: 1; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.mcb-return-btn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l1); }
+.mcb-return-btn:active { background: var(--dsw-alias-bg-layer-1); }
+.mcb-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* ---- settings ---- */
 .mcb-settings { position: relative; flex: 1 1 auto; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
@@ -514,7 +512,7 @@ button.mcb-legend-item:hover { background: var(--dsw-alias-bg-layer-2); }
   .mcb-modal { max-height: 92vh; padding: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mcb-page *, .mcb-page *::before, .mcb-page *::after, .mcb-dock * { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  .mcb-page *, .mcb-page *::before, .mcb-page *::after, .mcb-return * { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 .mcb-banner-strip::after { animation: none; left: 0; width: 100%; opacity: .5; }
 }
 
@@ -524,7 +522,7 @@ button.mcb-legend-item:hover { background: var(--dsw-alias-bg-layer-2); }
  * display serif for reading moments, compact sans for controls, mono for
  * metadata. Every colour still follows the host light/dark categories.
  * ========================================================================= */
-.mcb-page, .mcb-settings, .mcb-dock {
+.mcb-page, .mcb-settings, .mcb-return {
   --mcb-font-ui: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --mcb-font-display: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
   --mcb-font-mono: "DM Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
@@ -560,8 +558,8 @@ button.mcb-legend-item:hover { background: var(--dsw-alias-bg-layer-2); }
 .mcb-page[data-view="settings"] { background: var(--mcb-panel); }
 .mcb-settings { font-family: var(--mcb-font-ui); font-size: 13.5px; color: var(--mcb-ink); background: var(--mcb-panel); }
 .mcb-page ::selection { background: color-mix(in srgb, var(--mcb-accent) 20%, transparent); }
-.mcb-page button:focus-visible, .mcb-page [role="button"]:focus-visible, .mcb-page a:focus-visible, .mcb-settings button:focus-visible, .mcb-dock button:focus-visible { outline: 2px solid var(--mcb-accent); outline-offset: 2px; }
-.mcb-page button, .mcb-page input, .mcb-page select, .mcb-page textarea, .mcb-dock button, .mcb-dock input { font-family: var(--mcb-font-ui); }
+.mcb-page button:focus-visible, .mcb-page [role="button"]:focus-visible, .mcb-page a:focus-visible, .mcb-settings button:focus-visible, .mcb-return button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.mcb-page button, .mcb-page input, .mcb-page select, .mcb-page textarea, .mcb-return button { font-family: var(--mcb-font-ui); }
 .mcb-hint-text { font-size: 12px; line-height: 1.68; color: var(--mcb-muted); }
 .mcb-code, .mcb-pre { font-family: var(--mcb-font-mono); }
 .mcb-code { padding: 2px 6px; border-radius: 6px; background: var(--mcb-muted-fill); font-size: 11px; }
@@ -736,7 +734,7 @@ button.mcb-legend-item:hover { background: var(--dsw-alias-bg-layer-2); }
 .mcb-match { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; line-height: 1.65; color: var(--mcb-body); }
 .mcb-match-field { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 42px; padding: 0 6px; border: 1px solid var(--mcb-line); border-radius: 6px; background: var(--mcb-muted-fill); color: var(--mcb-muted); font-size: 10.5px; line-height: 19px; }
 .mcb-match-snippet { min-width: 0; overflow-wrap: anywhere; }
-.mcb-page mark, .mcb-dock mark { padding: 1px 2px; border-radius: 3px; background: color-mix(in srgb, var(--mcb-accent) 24%, transparent); color: inherit; }
+.mcb-page mark { padding: 1px 2px; border-radius: 3px; background: color-mix(in srgb, var(--mcb-accent) 24%, transparent); color: inherit; }
 
 /* ---- empty & loading ---- */
 .mcb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 420px; padding: 62px 24px 68px; text-align: center; color: var(--mcb-muted); }
@@ -1117,16 +1115,6 @@ button.mcb-legend-item:hover { background: var(--mcb-accent-soft); color: var(--
 .mcb-bullets { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.75; color: var(--mcb-muted); }
 .mcb-bullets strong { color: var(--mcb-body); font-weight: 600; }
 
-/* ---- composer dock card ---- */
-.mcb-dock { width: 100%; font-family: var(--mcb-font-ui); }
-.mcb-dockcard { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border: 1px solid var(--mcb-line); border-radius: 13px; background: var(--mcb-surface); color: var(--mcb-ink); font-size: 12px; line-height: 1.55; box-shadow: var(--mcb-card-shadow); }
-.mcb-dockmain { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
-.mcb-docktitle { font-size: 12.5px; font-weight: 600; color: var(--mcb-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcb-docksub { font-size: 11px; line-height: 1.55; color: var(--mcb-muted); overflow-wrap: anywhere; }
-.mcb-dockactions { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: 6px; }
-.mcb-dockactions .mcb-btn { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
-.mcb-dockactions .mcb-btn-primary { border-color: transparent; color: var(--dsw-alias-bg-base); }
-
 /* =========================================================================
  * v1.1 — exact pen palette and geometry
  *
@@ -1135,7 +1123,7 @@ button.mcb-legend-item:hover { background: var(--mcb-accent-soft); color: var(--
  * pen's own light palette. Dark mode keeps the same semantic roles with a
  * contrast-checked adaptation; the surrounding DSH shell remains untouched.
  * ========================================================================= */
-.mcb-page, .mcb-settings, .mcb-dock {
+.mcb-page, .mcb-settings, .mcb-return {
   --mcb-bg: #FAFAF7;
   --mcb-surface: #FFFFFF;
   --mcb-surface-2: #F5F6F1;
@@ -1166,7 +1154,7 @@ button.mcb-legend-item:hover { background: var(--mcb-accent-soft); color: var(--
   --mcb-shadow: 0 24px 64px -28px rgba(15, 27, 22, .42), 0 6px 20px rgba(15, 27, 22, .08);
   --mcb-card-shadow: 0 12px 28px -22px rgba(15, 27, 22, .26);
 }
-body[data-ds-dark-theme] .mcb-page, body[data-ds-dark-theme] .mcb-settings, body[data-ds-dark-theme] .mcb-dock {
+body[data-ds-dark-theme] .mcb-page, body[data-ds-dark-theme] .mcb-settings, body[data-ds-dark-theme] .mcb-return {
   --mcb-bg: #161B17;
   --mcb-surface: #202621;
   --mcb-surface-2: #2A332C;

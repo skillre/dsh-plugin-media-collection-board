@@ -9,12 +9,16 @@
 import type {
   AdoptSuggestionRequest,
   AdoptSuggestionResponse,
+  BindConversationWorkspaceRequest,
+  BindConversationWorkspaceResponse,
   CancelTaskRequest,
   ClearCredentialRequest,
   ConfirmImportRequest,
   ConfirmImportResponse,
   ConversationContextRequest,
   ConversationContextResponse,
+  ConversationDestinationRequest,
+  ConversationDestinationResponse,
   CreateCategoryRequest,
   Creator,
   DeleteEntryResponse,
@@ -22,6 +26,8 @@ import type {
   DismissSuggestionRequest,
   EntryDetail,
   EntrySummary,
+  GetConversationLinkRequest,
+  GetConversationLinkResponse,
   HealthSnapshot,
   ImportPreviewRequest,
   LinkConversationRequest,
@@ -30,6 +36,8 @@ import type {
   MergeCategoriesRequest,
   MergeCategoriesResponse,
   PreviewImportResponse,
+  PrepareConversationWorkspaceRequest,
+  PrepareConversationWorkspaceResponse,
   ProviderStatus,
   RefreshEntryRequest,
   RefreshEntryResponse,
@@ -170,6 +178,11 @@ export interface CollectionActionMap {
   linkConversation: { payload: LinkConversationRequest; result: LinkConversationResponse }
   conversationContext: { payload: ConversationContextRequest; result: ConversationContextResponse }
   listConversations: { payload: undefined; result: ListConversationsResponse }
+  getConversationLink: { payload: GetConversationLinkRequest; result: GetConversationLinkResponse }
+  bindConversationWorkspace: { payload: BindConversationWorkspaceRequest; result: BindConversationWorkspaceResponse }
+  clearConversationWorkspace: { payload: undefined; result: BindConversationWorkspaceResponse }
+  conversationDestination: { payload: ConversationDestinationRequest; result: ConversationDestinationResponse }
+  prepareConversationWorkspace: { payload: PrepareConversationWorkspaceRequest; result: PrepareConversationWorkspaceResponse }
 }
 
 export type CollectionAction = keyof CollectionActionMap
@@ -210,6 +223,11 @@ export const COLLECTION_ACTIONS: readonly CollectionAction[] = [
   'linkConversation',
   'conversationContext',
   'listConversations',
+  'getConversationLink',
+  'bindConversationWorkspace',
+  'clearConversationWorkspace',
+  'conversationDestination',
+  'prepareConversationWorkspace',
 ] as const
 
 /** Wire error codes. All carry the plugin prefix so a Client can switch on them. */
