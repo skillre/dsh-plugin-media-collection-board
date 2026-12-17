@@ -1,5 +1,5 @@
 /**
- * Internal sharded storage format (schema version 3).
+ * Internal sharded storage format (schema version 4; reads v3 and migrates it).
  *
  * The on-disk tree is grouped by source:
  *
@@ -45,7 +45,7 @@ import type { LibraryData } from './store.js'
 
 export const MANIFEST_FILE = 'manifest.json'
 const LEGACY_LIBRARY_FILE = 'library.json'
-const SHARD_FORMAT = 3
+const SHARD_FORMAT = LIBRARY_SCHEMA_VERSION
 
 export interface ManifestRecord {
   schemaVersion: number
@@ -803,7 +803,7 @@ export function readShardedSync(dataDir: string, now: string): ReadShardedResult
   recoverPendingTransactionsSync(dataDir)
   const manifest = readManifestSync(dataDir)
   if (manifest === undefined) throw new Error('缺少 manifest.json，不能读取分片资料库。')
-  if (manifest.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+  if (manifest.schemaVersion < 3 || manifest.schemaVersion > LIBRARY_SCHEMA_VERSION) {
     throw new Error(`不支持的分片资料库版本：${manifest.schemaVersion}`)
   }
   const ctx: ReadContext = { now, warnings: [] }

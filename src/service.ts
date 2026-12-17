@@ -249,7 +249,7 @@ function summaryOf(entry: Entry): EntrySummary {
     url: entry.url,
     collectedAt: entry.collectedAt,
     updatedAt: entry.updatedAt,
-    categoryId: entry.categoryId,
+    categoryIds: [...entry.categoryIds],
     categorySource: entry.categorySource,
     tags: (entry.tags ?? []).map((binding) => {
       const kinds = [...new Set(binding.origins.map((origin) => origin.kind))]
@@ -486,16 +486,18 @@ export class CollectionService {
     const entry = data.entries.find((item) => item.id === id)
     if (entry === undefined) return null
     const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-    const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
+    const categories = entry.categoryIds
+      .map((categoryId) => data.categories.find((t) => t.id === categoryId))
+      .filter((category): category is Category => category !== undefined)
     const detail: EntryDetail = {
       entry,
+      categories,
       tasks: data.tasks.filter((task) => task.entryId === id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       conversations: data.conversations
         .filter((link) => link.scope.kind === 'entry' && (link.scope as { entryId: string }).entryId === id)
         .sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt)),
     }
     if (creator !== undefined) detail.creator = creator
-    if (category !== undefined) detail.category = category
     return detail
   }
 
@@ -808,9 +810,12 @@ export class CollectionService {
     keep.publishedAt = pick(keep.publishedAt, duplicate.publishedAt)
     keep.videoId = pick(keep.videoId, duplicate.videoId)
     keep.mediaUrl = pick(keep.mediaUrl, duplicate.mediaUrl)
-    if (keep.categoryId === null && duplicate.categoryId !== null) {
-      keep.categoryId = duplicate.categoryId
-      keep.categorySource = duplicate.categorySource
+    const addedCategories = duplicate.categoryIds.filter((categoryId) => !keep.categoryIds.includes(categoryId))
+    if (addedCategories.length > 0) {
+      const hadNoCategory = keep.categoryIds.length === 0
+      keep.categoryIds = [...keep.categoryIds, ...addedCategories]
+      if (hadNoCategory) keep.categorySource = duplicate.categorySource
+      else if (duplicate.categorySource === 'manual') keep.categorySource = 'manual'
     }
     keep.starred = keep.starred || duplicate.starred
     if (duplicate.note.trim() !== '') {
@@ -892,7 +897,7 @@ export class CollectionService {
           canonicalKey: canonicalKeyFor(classified.platform ?? 'douyin', videoId, url),
           collectedAt: now,
           updatedAt: now,
-          categoryId: null,
+          categoryIds: [],
           categorySource: 'uncategorized',
           tags: [],
           removedTags: [],
@@ -934,23 +939,36 @@ export class CollectionService {
   // Entry mutations
   // -------------------------------------------------------------------------
 
-  async updateEntry(req: { id: string; patch: { note?: string; starred?: boolean; categoryId?: string | null } }): Promise<EntrySummary> {
+  async updateEntry(req: {
+    id: string
+    patch: { note?: string; starred?: boolean; categoryIds?: string[]; categoryId?: string | null }
+  }): Promise<EntrySummary> {
     let changed: Entry | undefined
     await this.store.mutate((draft) => {
       const entry = draft.entries.find((item) => item.id === req.id)
       if (entry === undefined) throw new ServiceError('not-found', '没有找到这条收藏，可能已经被删除。')
       if (req.patch.note !== undefined) entry.note = req.patch.note.slice(0, 200000)
       if (req.patch.starred !== undefined) entry.starred = req.patch.starred
-      if (req.patch.categoryId !== undefined) {
-        if (req.patch.categoryId === null) {
-          entry.categoryId = null
-          entry.categorySource = 'manual'
-        } else {
-          const category = draft.categories.find((item) => item.id === req.patch.categoryId)
-          if (category === undefined) throw new ServiceError('not-found', '目标分类不存在，可能已经被删除。')
-          entry.categoryId = category.id
-          entry.categorySource = 'manual'
+      if (req.patch.categoryIds !== undefined && req.patch.categoryId !== undefined) {
+        throw new ServiceError('invalid-request', 'categoryIds 与旧的 categoryId 不能同时传入，请使用 categoryIds。')
+      }
+      if (req.patch.categoryIds !== undefined || req.patch.categoryId !== undefined) {
+        const requested =
+          req.patch.categoryIds !== undefined
+            ? req.patch.categoryIds
+            : req.patch.categoryId === null || req.patch.categoryId === undefined
+              ? []
+              : [req.patch.categoryId]
+        if (!Array.isArray(requested) || requested.some((id) => typeof id !== 'string')) {
+          throw new ServiceError('invalid-request', 'categoryIds 必须是分类 ID 数组。')
         }
+        const unique = [...new Set(requested)]
+        for (const categoryId of unique) {
+          const category = draft.categories.find((item) => item.id === categoryId)
+          if (category === undefined) throw new ServiceError('not-found', '目标分类不存在，可能已经被删除。')
+        }
+        entry.categoryIds = unique
+        entry.categorySource = 'manual'
         if (entry.suggestion !== undefined && (entry.suggestion.status === 'ready' || entry.suggestion.status === 'generating')) {
           entry.suggestion = { ...entry.suggestion, status: 'dismissed' }
         }
@@ -1183,10 +1201,10 @@ export class CollectionService {
     await this.store.mutate((draft) => {
       const category = draft.categories.find((item) => item.id === req.id)
       if (category === undefined) throw new ServiceError('not-found', '分类不存在，可能已经被删除。')
-      const affected = draft.entries.filter((entry) => entry.categoryId === category.id)
+      const affected = draft.entries.filter((entry) => entry.categoryIds.includes(category.id))
       const moveTo = req.moveTo
       if (affected.length > 0 && moveTo === undefined) {
-        throw new ServiceError('invalid-request', '这个分类下还有收藏，请选择把内容移到另一个分类或未归类。')
+        throw new ServiceError('invalid-request', '这个分类下还有收藏，请选择把这些内容同时移到另一个分类，或仅移除这个分类。')
       }
       let target: Category | undefined
       if (moveTo?.kind === 'category') {
@@ -1197,9 +1215,11 @@ export class CollectionService {
       const moved: string[] = []
       for (const entry of affected) {
         moved.push(entry.id)
-        entry.categoryId = target?.id ?? null
-        // Both destinations are explicit user decisions: unclassified is no
-        // longer auto-suggested just because it is null.
+        const next = entry.categoryIds.filter((id) => id !== category.id)
+        if (target !== undefined && !next.includes(target.id)) next.push(target.id)
+        entry.categoryIds = next
+        // Deleting a category is an explicit user decision: entries left with
+        // no category must not be auto-classified again.
         entry.categorySource = 'manual'
         entry.updatedAt = this.now()
         if (entry.suggestion !== undefined && (entry.suggestion.status === 'ready' || entry.suggestion.status === 'generating')) {
@@ -1232,8 +1252,10 @@ export class CollectionService {
       if (source === undefined || target === undefined) throw new ServiceError('not-found', '要合并的分类不存在，可能已经被删除。')
       const moved: string[] = []
       for (const entry of draft.entries) {
-        if (entry.categoryId === source.id) {
-          entry.categoryId = target.id
+        if (entry.categoryIds.includes(source.id)) {
+          const next = entry.categoryIds.filter((id) => id !== source.id)
+          if (!next.includes(target.id)) next.push(target.id)
+          entry.categoryIds = next
           entry.categorySource = 'manual'
           entry.updatedAt = this.now()
           moved.push(entry.id)
@@ -1685,7 +1707,7 @@ export class CollectionService {
       response = {
         entry: summaryOf(entry),
         ...(applied.createdCategory !== undefined ? { createdCategory: applied.createdCategory } : {}),
-        previousCategoryId: applied.previousCategoryId,
+        previousCategoryIds: applied.previousCategoryIds,
       }
     })
     return response as AdoptSuggestionResponse
@@ -1697,8 +1719,8 @@ export class CollectionService {
     draft: LibraryData,
     entry: Entry,
     suggestion: CategorySuggestion,
-  ): { targetCategory: Category; createdCategory?: Category; previousCategoryId: string | null } {
-    const previousCategoryId = entry.categoryId
+  ): { targetCategory: Category; createdCategory?: Category; previousCategoryIds: string[] } {
+    const previousCategoryIds = [...entry.categoryIds]
     const candidate = suggestion.candidate
     if (candidate === undefined || candidate.kind === 'none') throw new ServiceError('conflict', '这次没有可采用的建议。')
     let createdCategory: Category | undefined
@@ -1729,8 +1751,8 @@ export class CollectionService {
         createdCategory = targetCategory
       }
     }
-    entry.categoryId = targetCategory.id
-    entry.categorySource = 'adopted'
+    if (!entry.categoryIds.includes(targetCategory.id)) entry.categoryIds = [...entry.categoryIds, targetCategory.id]
+    if (previousCategoryIds.length === 0 || entry.categorySource === 'uncategorized') entry.categorySource = 'adopted'
     entry.suggestion = {
       ...suggestion,
       status: 'adopted',
@@ -1740,7 +1762,7 @@ export class CollectionService {
           : { kind: 'new', name: targetCategory.name },
     }
     entry.updatedAt = this.now()
-    return { targetCategory, ...(createdCategory !== undefined ? { createdCategory } : {}), previousCategoryId }
+    return { targetCategory, ...(createdCategory !== undefined ? { createdCategory } : {}), previousCategoryIds }
   }
 
   private findEntryInDraft(draft: LibraryData, id: string): Entry | undefined {
@@ -1762,9 +1784,9 @@ export class CollectionService {
   async regenerateSuggestion(req: RegenerateSuggestionRequest): Promise<{ entry: EntrySummary }> {
     const entry = this.findEntryBySuggestion(req.id)
     if (entry === undefined) throw new ServiceError('not-found', '没有找到这条收藏。')
-    if (entry.categoryId !== null) {
-      throw new ServiceError('conflict', '已归类的内容不会被重新归类覆盖；如需重新归类，请先把内容移回未归类。', {
-        hint: '在「更改分类」里选择「未归类」后再点重新归类。',
+    if (entry.categoryIds.length > 0) {
+      throw new ServiceError('conflict', '已归类的内容不会被重新归类覆盖；如需重新归类，请先清空它的分类。', {
+        hint: '在「更改分类」里取消全部分类后再点重新分类。',
       })
     }
     const transcriptReady =
@@ -1797,9 +1819,11 @@ export class CollectionService {
     const names: string[] = []
     for (const other of draft.entries) {
       if (other.id === entry.id) continue
-      if (other.categoryId === null || other.categorySource === 'uncategorized') continue
-      const category = draft.categories.find((t) => t.id === other.categoryId)
-      if (category !== undefined && !names.includes(category.name)) names.push(category.name)
+      if (other.categoryIds.length === 0 || other.categorySource === 'uncategorized') continue
+      for (const categoryId of other.categoryIds) {
+        const category = draft.categories.find((t) => t.id === categoryId)
+        if (category !== undefined && !names.includes(category.name)) names.push(category.name)
+      }
     }
     return names.slice(0, 8)
   }
@@ -1811,7 +1835,7 @@ export class CollectionService {
     const outcome = this.store.mutate((draft) => {
       const entry = draft.entries.find((item) => item.id === entryId)
       if (entry === undefined) return { kind: 'skipped' as const, detail: '收藏已删除' }
-      if (entry.categoryId !== null) {
+      if (entry.categoryIds.length > 0) {
         return { kind: 'skipped' as const, detail: '内容已由用户归类，不再生成建议' }
       }
       if (!force && entry.categorySource !== 'uncategorized') {
@@ -1920,7 +1944,7 @@ export class CollectionService {
     if (entry === undefined) return { status: 'discarded' }
     const placeholder = entry.suggestion
     if (placeholder === undefined || placeholder.status !== 'generating') return { status: 'discarded' }
-    if (entry.categoryId !== null) return { status: 'discarded' }
+    if (entry.categoryIds.length > 0) return { status: 'discarded' }
     const transcript = entry.transcript
     const useTranscript = transcript !== undefined && transcript.state === 'ready' && transcript.text.trim() !== ''
     const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
@@ -1982,7 +2006,7 @@ export class CollectionService {
         outcome = 'discarded'
         return
       }
-      if (current.categoryId !== null) {
+      if (current.categoryIds.length > 0) {
         current.suggestion = { ...current.suggestion, status: 'dismissed' }
         outcome = 'discarded'
         return
@@ -2073,7 +2097,7 @@ export class CollectionService {
     if (data.settings.autoSuggest !== true) return
     const modelAvailable = this.runtime.llm !== undefined && this.resolveSuggestionModel() !== undefined
     for (const entry of data.entries) {
-      if (entry.categoryId !== null || entry.categorySource !== 'uncategorized') continue
+      if (entry.categoryIds.length > 0 || entry.categorySource !== 'uncategorized') continue
       const transcriptReady =
         entry.transcript !== undefined && entry.transcript.state === 'ready' && entry.transcript.text.trim() !== ''
       const caption = typeof entry.title === 'string' ? entry.title.trim() : ''
@@ -2083,7 +2107,7 @@ export class CollectionService {
         await this.store.mutate((draft) => {
           if (draft.settings.autoSuggest !== true) return
           const target = draft.entries.find((item) => item.id === entry.id)
-          if (target === undefined || target.categoryId !== null || target.suggestion?.id !== current.id) return
+          if (target === undefined || target.categoryIds.length > 0 || target.suggestion?.id !== current.id) return
           if (target.suggestion.status !== 'ready') return
           try {
             this.applySuggestionInDraft(draft, target, target.suggestion)
@@ -3336,7 +3360,10 @@ export class CollectionService {
     const entry = data.entries.find((item) => item.id === req.entryId)
     if (entry === undefined) throw new ServiceError('not-found', '原收藏已删除，资料不再可用；DSH 会话记录仍保留。')
     const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-    const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
+    const categoryNames = entry.categoryIds.flatMap((categoryId) => {
+      const category = data.categories.find((t) => t.id === categoryId)
+      return category === undefined ? [] : [category.name]
+    })
     const title = displayHeadline(entry)
     const sourceTitle = entry.title?.trim() ?? ''
     const completeness = `文字稿：${this.transcriptSummary(entry)}；热门评论：${this.commentsSummary(entry)}；我的笔记：${entry.note.trim() === '' ? '暂无' : '有'}。`
@@ -3346,7 +3373,7 @@ export class CollectionService {
     ]
     if (sourceTitle !== '' && sourceTitle !== title) cardLines.push(`原始文案：${sourceTitle}`)
     cardLines.push(
-      `博主：${creator?.name ?? entry.authorName ?? '未知'} · 渠道：${platformLabel(entry.platform)} · 分类：${category?.name ?? '未归类'}`,
+      `博主：${creator?.name ?? entry.authorName ?? '未知'} · 渠道：${platformLabel(entry.platform)} · 分类：${categoryNames.length > 0 ? categoryNames.join('、') : '未归类'}`,
       `资料完整度：${completeness}`,
       `来源：${entry.url}`,
       '可以按需用 collection_read_entry 读取文字稿、热门评论快照与笔记；长文字稿请按 section/offset 分段读取，不要假定未采集的内容存在。',
@@ -4033,7 +4060,7 @@ export class CollectionService {
     if (!data.settings.autoSuggest) return { state: 'skipped', detail: '已关闭自动归类' }
     const entry = data.entries.find((item) => item.id === run.entryId)
     if (entry === undefined) return { state: 'skipped', detail: '收藏已删除' }
-    if (entry.categoryId !== null || entry.categorySource !== 'uncategorized') {
+    if (entry.categoryIds.length > 0 || entry.categorySource !== 'uncategorized') {
       return { state: 'skipped', detail: '内容已归类或已明确选择未归类，不自动归类' }
     }
     const transcriptReady = entry.transcript !== undefined && entry.transcript.state === 'ready' && entry.transcript.text.trim() !== ''

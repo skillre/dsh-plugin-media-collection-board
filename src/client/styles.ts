@@ -1275,7 +1275,8 @@ body[data-ds-dark-theme] .mcb-page, body[data-ds-dark-theme] .mcb-settings, body
 .mcb-cardmeta { gap: 1px 6px; font-size: 12.5px; line-height: 1.5; }
 .mcb-cardbottom { gap: 7px 10px; margin-top: 3px; }
 .mcb-cardterms { gap: 2px 6px; }
-.mcb-catbtn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--mcb-muted-fill); color: var(--mcb-body); font-size: 11.5px; font-weight: 500; }
+.mcb-catbtn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--mcb-muted-fill); color: var(--mcb-body); font-size: 11.5px; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mcb-catbtn > .mcb-catlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcb-catbtn:hover { border: 0; background: var(--mcb-accent-soft); color: var(--mcb-accent); }
 .mcb-catbtn[data-uncategorized="true"] { background: var(--mcb-warn-soft); color: var(--mcb-warn); }
 .mcb-tagrow { gap: 0 2px; }

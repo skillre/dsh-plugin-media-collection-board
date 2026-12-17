@@ -166,10 +166,13 @@ export function resolveConversationNode(data: ConversationDirectoryData, scope: 
   if (entry === undefined) scopeError('原收藏已删除，资料不再可用。', 'not-found')
   const creator =
     entry.creatorId === undefined ? undefined : data.creators.find((item) => item.id === entry.creatorId)
+  // Directories stay a single branch; an entry with several categories uses
+  // its first assigned category as the primary folder.
+  const primaryCategoryId = entry.categoryIds?.[0]
   const category =
-    entry.categoryId === null || entry.categoryId === undefined
+    primaryCategoryId === undefined
       ? undefined
-      : data.categories.find((item) => item.id === entry.categoryId)
+      : data.categories.find((item) => item.id === primaryCategoryId)
   const platformDisplay =
     entry.platform === 'douyin'
       ? '抖音'

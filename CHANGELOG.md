@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- **收藏条目多分类**：同一个收藏可以同时属于 0、1 或多个全局分类。`Entry.categoryIds` / `EntrySummary.categoryIds` 是唯一归属数据，空数组即系统分组「未归类」；`EntryDetail.categories` 返回按条目顺序解析的全部分类。分类计数按「包含该分类的条目数」统计，未归类只统计没有任何分类的条目，因此分类计数之和可以大于全部收藏数。
+- **多选分类弹窗**：卡片、封面墙和阅读面板的分类入口改为多选复选框弹窗；可一次勾选多个分类后「保存（已选 N）」，一个都不选即「保存为未归类」；「新建分类并选中…」创建或复用分类后继续多选。卡片、详情、搜索结果路径、对话资料卡和 Markdown 导出都展示全部分类。
+- **工具多分类写入**：`collection_organize` 新增 `categoryIds` / `categoryNames` 完整替换语义（`[]` 清空为未归类，`categoryNames` 同名复用、不存在则新建），并保留旧 `categoryId` / `categoryName` 单分类参数兼容；`collection_read_entry` metadata 返回 `categories` 数组，`collection_search` 条目返回 `categoryIds`。新旧分类参数混用会被拒绝。
+- **分类操作多分类语义**：删除分类只从受影响条目移除该分类；带 `moveTo.category` 时再加入目标分类并去重，`uncategorized` 表示仅移除（其它分类保留）；合并分类时若条目已含目标分类不会重复；重复条目合并时分类集合并集去重。已有分类的条目不会被自动归类覆盖。
+
+### Changed
+
+- **资料库 schema 3 → 4**：`LIBRARY_SCHEMA_VERSION` 提升为 4，分片目录结构不变。读取 schema 3 分片时把旧 `categoryId` 无损归一为 `categoryIds`（`null` → `[]`）并写回新形状、移除旧字段；v1/v2/v3 `library.json` 仍先备份后迁入分片。`updateEntry.patch.categoryIds` 为新的完整替换接口，旧 `categoryId` 别名仍被传输层与服务接受但不能与 `categoryIds` 同时传。
+- `AdoptSuggestionResponse.previousCategoryId` 改为 `previousCategoryIds: string[]`。
+- 对话工作目录仍为单一分支：多分类条目级对话取 `categoryIds[0]` 作为主分类目录，不自动搬目录。
+
+### Verified
+
+- `npm run check` 通过：Host + Client 类型检查、**21 个测试文件 / 591 项测试**、构建、`publint` 与 `npm pack --dry-run`。
+- 新增/更新覆盖：多分类保存去重与顺序、详情 / 计数 / 搜索与分类范围、清空为未归类、旧 `categoryId` 兼容与混传拒绝、未知分类整次失败、删除 / 合并多分类条目与去重、手动多分类不被刷新与自动归类覆盖、schema 3 → 4 分片升级写回、传输层 `categoryIds` 校验、`collection_organize` / `collection_read_entry` / `collection_search` 多分类输出、工作目录首分类、客户端多选弹窗与未归类保存。
+- 验证边界：本轮为自动化测试与构建包验证，未做真实浏览器点击截图或隔离 DSH profile 冒烟。
+
 ## 0.5.0
 
 ### Added

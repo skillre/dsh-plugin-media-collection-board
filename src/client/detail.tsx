@@ -484,7 +484,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
     const md = buildEntryMarkdown(detail, {
       note: draftRef.current,
       creatorName: detail.creator?.name,
-      categoryName: detail.category?.name ?? (entry?.categoryId === null ? '未归类' : undefined),
+      categoryName: detail.categories.length > 0 ? detail.categories.map((category) => category.name).join('、') : '未归类',
       sourceLabel: entry?.transcript ? transcriptSourceLabel(entry.transcript) : undefined,
       tags: extraTags,
     })
@@ -648,7 +648,11 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
   }
 
   // ---- derived data for rendering ----
-  const categoryPath = entry ? (detail?.category?.name ?? '未归类') : ''
+  const categoryPath = entry
+    ? detail !== null && detail.categories.length > 0
+      ? detail.categories.map((category) => category.name).join('、')
+      : '未归类'
+    : ''
   const metaBits: React.ReactNode[] = []
   if (entry) {
     metaBits.push(<span key="platform">{platformLabel(entry.platform)}</span>)
@@ -1517,7 +1521,7 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
         <CategoryChooserDialog
           entryId={entry.id}
           entryTitle={entryTitle(entry)}
-          currentCategoryId={entry.categoryId}
+          currentCategoryIds={entry.categoryIds}
           categories={categories}
           api={api}
           onClose={() => setCategoryOpen(false)}

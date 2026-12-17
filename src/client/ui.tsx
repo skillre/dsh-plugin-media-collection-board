@@ -446,13 +446,13 @@ export function ConfirmDialog(props: ConfirmDialogProps): React.ReactElement {
 }
 
 // ---------------------------------------------------------------------------
-// Category chooser (change an entry's category; optionally create a new one)
+// Category chooser (choose one or more categories; optionally create a new one)
 // ---------------------------------------------------------------------------
 
 export interface CategoryChooserDialogProps {
   entryId: string
   entryTitle: string
-  currentCategoryId: string | null
+  currentCategoryIds: string[]
   categories: Category[]
   api: CollectionApi
   onClose: () => void
@@ -461,8 +461,14 @@ export interface CategoryChooserDialogProps {
 }
 
 export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.ReactElement {
-  const ordered = React.useMemo(() => props.categories.slice().sort(categorySort), [props.categories])
+  const [created, setCreated] = React.useState<Category[]>([])
+  const ordered = React.useMemo(() => {
+    const known = new Set(props.categories.map((category) => category.id))
+    const merged = [...props.categories, ...created.filter((category) => !known.has(category.id))]
+    return merged.slice().sort(categorySort)
+  }, [props.categories, created])
   const [search, setSearch] = React.useState('')
+  const [selected, setSelected] = React.useState<string[]>(() => [...new Set(props.currentCategoryIds)])
   const [newOpen, setNewOpen] = React.useState(false)
   const [newName, setNewName] = React.useState('')
   const [busy, setBusy] = React.useState(false)
@@ -482,14 +488,25 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
     }
   }
 
-  const apply = async (categoryId: string | null): Promise<void> => {
+  const toggle = (categoryId: string): void => {
+    if (busy) return
+    setError('')
+    setSelected((prev) => (prev.includes(categoryId) ? prev.filter((id) => id !== categoryId) : [...prev, categoryId]))
+  }
+
+  const apply = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      // Selecting the current value is allowed: choosing 「未归类」 again is
-      // still an explicit decision and must stop automatic suggestions.
-      await props.api.updateEntry({ id: props.entryId, patch: { categoryId } })
+      // Saving the current value is allowed: explicitly choosing 「未归类」
+      // (an empty list) still stops automatic suggestions.
+      const categoryIds = ordered.filter((category) => selected.includes(category.id)).map((category) => category.id)
+      const remaining = selected.filter((id) => !ordered.some((category) => category.id === id))
+      await props.api.updateEntry({
+        id: props.entryId,
+        patch: { categoryIds: [...categoryIds, ...remaining] },
+      })
       await props.onChanged()
       if (mountedRef.current) close()
     } catch (err) {
@@ -501,7 +518,7 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
     }
   }
 
-  const applyNew = async (): Promise<void> => {
+  const addNew = async (): Promise<void> => {
     if (busy) return
     const name = newName.trim()
     if (name === '') {
@@ -512,12 +529,17 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
     setError('')
     try {
       const existing = ordered.find((category) => category.name.trim().toLowerCase() === name.toLowerCase())
-      const categoryId = existing !== undefined
-        ? existing.id
-        : (await props.api.createCategory({ name })).category.id
-      await props.api.updateEntry({ id: props.entryId, patch: { categoryId } })
-      await props.onChanged()
-      if (mountedRef.current) close()
+      const category = existing !== undefined ? existing : (await props.api.createCategory({ name })).category
+      if (existing === undefined) {
+        setCreated((prev) => [...prev.filter((item) => item.id !== category.id), category])
+        await props.onChanged()
+      }
+      if (mountedRef.current) {
+        setSelected((prev) => (prev.includes(category.id) ? prev : [...prev, category.id]))
+        setNewName('')
+        setNewOpen(false)
+        setBusy(false)
+      }
     } catch (err) {
       if (mountedRef.current) {
         setError(errorMessage(err))
@@ -532,17 +554,28 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
 
   return (
     <Modal
-      title="移到分类"
+      title="选择分类"
       onClose={props.onClose}
       dismissable={!busy}
       size="sm"
       footer={
-        <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={busy}>
-          取消
-        </button>
+        <>
+          <button type="button" className="mcb-btn mcb-btn-ghost" onClick={props.onClose} disabled={busy}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="mcb-btn mcb-btn-primary"
+            onClick={() => void apply()}
+            disabled={busy}
+          >
+            {busy ? '保存中…' : selected.length === 0 ? '保存为未归类' : `保存（已选 ${selected.length}）`}
+          </button>
+        </>
       }
     >
       <p className="mcb-modal-desc">{props.entryTitle}</p>
+      <p className="mcb-hint-text">可以同时选择多个分类；不选任何分类即「未归类」。</p>
       <input
         className="mcb-input"
         data-autofocus
@@ -552,36 +585,39 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
         aria-label="搜索分类"
         disabled={busy}
       />
-      <div className="mcb-options mcb-catlist" role="radiogroup" aria-label="选择分类">
+      <div className="mcb-options mcb-catlist" role="group" aria-label="选择分类（可多选）">
         <button
           type="button"
-          role="radio"
-          aria-checked={props.currentCategoryId === null}
           className="mcb-option"
-          data-selected={props.currentCategoryId === null ? 'true' : undefined}
-          onClick={() => void apply(null)}
+          data-selected={selected.length === 0 ? 'true' : undefined}
+          aria-pressed={selected.length === 0}
+          onClick={() => {
+            if (!busy) {
+              setSelected([])
+              setError('')
+            }
+          }}
           disabled={busy}
         >
-          <span aria-hidden="true">{props.currentCategoryId === null ? '●' : '○'}</span>
-          <span className="mcb-option-name">未归类</span>
-          {props.currentCategoryId === null ? <span className="mcb-option-tag">当前</span> : null}
+          <span aria-hidden="true">{selected.length === 0 ? '☑' : '☐'}</span>
+          <span className="mcb-option-name">未归类（不选任何分类）</span>
+          {selected.length === 0 ? <span className="mcb-option-tag">当前</span> : null}
         </button>
         {filtered.map((category) => {
-          const selected = category.id === props.currentCategoryId
+          const isSelected = selected.includes(category.id)
           return (
             <button
               key={category.id}
               type="button"
-              role="radio"
-              aria-checked={selected}
+              role="checkbox"
+              aria-checked={isSelected}
               className="mcb-option"
-              data-selected={selected ? 'true' : undefined}
-              onClick={() => void apply(category.id)}
+              data-selected={isSelected ? 'true' : undefined}
+              onClick={() => toggle(category.id)}
               disabled={busy}
             >
-              <span aria-hidden="true">{selected ? '●' : '○'}</span>
+              <span aria-hidden="true">{isSelected ? '☑' : '☐'}</span>
               <span className="mcb-option-name">{category.name}</span>
-              {selected ? <span className="mcb-option-tag">当前</span> : null}
             </button>
           )
         })}
@@ -592,7 +628,7 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
           onClick={() => setNewOpen(true)}
           disabled={busy || newOpen}
         >
-          ＋ 新建分类并移入…
+          ＋ 新建分类并选中…
         </button>
         {newOpen ? (
           <div className="mcb-field-row mcb-newcat-row">
@@ -610,12 +646,12 @@ export function CategoryChooserDialog(props: CategoryChooserDialogProps): React.
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  void applyNew()
+                  void addNew()
                 }
               }}
             />
-            <button type="button" className="mcb-btn mcb-btn-primary mcb-btn-sm" onClick={() => void applyNew()} disabled={busy || newName.trim() === ''}>
-              {busy ? '保存中…' : '新建并移入'}
+            <button type="button" className="mcb-btn mcb-btn-primary mcb-btn-sm" onClick={() => void addNew()} disabled={busy || newName.trim() === ''}>
+              {busy ? '处理中…' : '新建并选中'}
             </button>
           </div>
         ) : null}

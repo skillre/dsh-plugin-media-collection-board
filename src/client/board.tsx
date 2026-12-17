@@ -159,7 +159,7 @@ interface EntryCardProps {
   view: 'list' | 'wall'
   selected: boolean
   creatorName: string
-  categoryName: string
+  categoryNames: string[]
   tagById: Map<string, Tag>
   suggestBusy: boolean
   onOpen: (entryId: string) => void
@@ -185,7 +185,7 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
   const parts = statusParts(entry)
   const collected = formatDate(entry.collectedAt)
   const duration = typeof entry.durationSeconds === 'number' ? formatDuration(entry.durationSeconds) : ''
-  const categoryName = entry.categoryId ? props.categoryName : '未归类'
+  const categoryLabel = entry.categoryIds.length > 0 ? (props.categoryNames.length > 0 ? props.categoryNames.join('、') : '未知分类') : '未归类'
   const open = (): void => props.onOpen(entry.id)
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
@@ -229,8 +229,8 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
     <button
       type="button"
       className="mcb-catbtn"
-      data-uncategorized={entry.categoryId === null ? 'true' : undefined}
-      aria-label={`更改分类（当前：${categoryName}）`}
+      data-uncategorized={entry.categoryIds.length === 0 ? 'true' : undefined}
+      aria-label={`更改分类（当前：${categoryLabel}）`}
       title="更改分类"
       onClick={(event) => {
         event.stopPropagation()
@@ -238,7 +238,7 @@ function EntryCard(props: EntryCardProps): React.ReactElement {
       }}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      {categoryName} <span aria-hidden="true">⌄</span>
+      <span className="mcb-catlabel">{categoryLabel}</span> <span aria-hidden="true">⌄</span>
     </button>
   )
   const maxTags = view === 'wall' ? 2 : 3
@@ -430,7 +430,7 @@ function DeleteCategoryDialog(props: {
         <p className="mcb-modal-desc">这是一个空分类。删除分类不会删除任何收藏，确认后会直接删除。</p>
       ) : (
         <p className="mcb-modal-desc">
-          这个分类下有 {props.count} 条收藏。删除分类不会删除这些收藏；请选择它们要移去哪里：
+          这个分类出现在 {props.count} 条收藏中。删除分类不会删除这些收藏；请选择是同时把它们移到另一个分类，还是仅移除这个分类（其它分类保留，没有其它分类的条目会进入未归类）：
         </p>
       )}
       {props.count > 0 ? (
@@ -448,7 +448,7 @@ function DeleteCategoryDialog(props: {
           }}
         >
           <span aria-hidden="true">{choice === 'move' ? '●' : '○'}</span>
-          <span className="mcb-option-name">移到另一个分类</span>
+          <span className="mcb-option-name">同时移到另一个分类</span>
           {candidates.length === 0 ? <span className="mcb-option-tag">没有其他分类</span> : null}
         </button>
         {choice === 'move' && candidates.length > 0 ? (
@@ -480,7 +480,7 @@ function DeleteCategoryDialog(props: {
           }}
         >
           <span aria-hidden="true">{choice === 'uncategorized' ? '●' : '○'}</span>
-          <span className="mcb-option-name">移入未归类</span>
+          <span className="mcb-option-name">仅移除这个分类</span>
         </button>
       </div>
       ) : null}
@@ -505,7 +505,7 @@ type BoardDialog =
       kind: 'changeCategory'
       entryId: string
       title: string
-      currentCategoryId: string | null
+      currentCategoryIds: string[]
     }
   | null
 
@@ -974,7 +974,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       kind: 'changeCategory',
       entryId: entry.id,
       title: entryTitle(entry),
-      currentCategoryId: entry.categoryId,
+      currentCategoryIds: [...entry.categoryIds],
     })
   }
 
@@ -1378,7 +1378,9 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                   ? [
                       platformLabel(summary.platform),
                       creatorById.get(summary.creatorId ?? '')?.name ?? summary.authorName ?? '未知博主',
-                      summary.categoryId ? (categoryById.get(summary.categoryId)?.name ?? '未知分类') : '未归类',
+                      summary.categoryIds.length > 0
+                        ? summary.categoryIds.map((id) => categoryById.get(id)?.name ?? '未知分类').join('、')
+                        : '未归类',
                     ].join(' › ')
                   : ''
             return (
@@ -2189,7 +2191,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                         view="list"
                         selected={selectedId === entry.id}
                         creatorName={creatorById.get(entry.creatorId ?? '')?.name ?? entry.authorName ?? '未知博主'}
-                        categoryName={entry.categoryId ? (categoryById.get(entry.categoryId)?.name ?? '未知分类') : '未归类'}
+                        categoryNames={entry.categoryIds.map((id) => categoryById.get(id)?.name ?? '未知分类')}
                         tagById={tagById}
                         suggestBusy={suggestBusyId === entry.id}
                         onOpen={(id) => openEntry(id)}
@@ -2211,7 +2213,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
                       view="wall"
                       selected={selectedId === entry.id}
                       creatorName={creatorById.get(entry.creatorId ?? '')?.name ?? entry.authorName ?? '未知博主'}
-                      categoryName={entry.categoryId ? (categoryById.get(entry.categoryId)?.name ?? '未知分类') : '未归类'}
+                      categoryNames={entry.categoryIds.map((id) => categoryById.get(id)?.name ?? '未知分类')}
                       tagById={tagById}
                       suggestBusy={suggestBusyId === entry.id}
                       onOpen={(id) => openEntry(id)}
@@ -2473,7 +2475,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
       {dialog?.kind === 'deleteCategory' ? (
         <DeleteCategoryDialog
           category={dialog.category}
-          count={snapshot.counts?.byCategory?.[dialog.category.id] ?? scoped.filter((entry) => entry.categoryId === dialog.category.id).length}
+          count={snapshot.counts?.byCategory?.[dialog.category.id] ?? scoped.filter((entry) => entry.categoryIds.includes(dialog.category.id)).length}
           siblings={categories}
           onCancel={() => setDialog(null)}
           onConfirm={async (moveTo) => {
@@ -2493,7 +2495,7 @@ export function BoardPage(props: BoardPageProps): React.ReactElement {
         <CategoryChooserDialog
           entryId={dialog.entryId}
           entryTitle={dialog.title}
-          currentCategoryId={dialog.currentCategoryId}
+          currentCategoryIds={dialog.currentCategoryIds}
           categories={categories}
           api={api}
           onClose={() => setDialog(null)}

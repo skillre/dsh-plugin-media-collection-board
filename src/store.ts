@@ -1,5 +1,5 @@
 /**
- * Durable library store, sharded by source (schema version 3).
+ * Durable library store, sharded by source (schema version 4).
  *
  * One DSH profile owns one library. Entries live under their source
  * (platform → creator → entry); cross-cutting catalogs, settings and task
@@ -193,7 +193,7 @@ export class LibraryStore {
   }
 
   /**
-   * Synchronous opener for Cordis activation. Existing v3 data is read before
+   * Synchronous opener for Cordis activation. Existing v3/v4 data is read before
    * returning so the first snapshot is immediately available. A legacy
    * library is also readable from memory immediately, while its one-time v3
    * migration runs in the background; writes wait for that migration.
@@ -221,7 +221,7 @@ export class LibraryStore {
           `资料库结构版本 ${String(manifest.schemaVersion)} 比当前插件支持的 ${LIBRARY_SCHEMA_VERSION} 更新，已拒绝加载以免破坏数据。`,
         )
       }
-      if (manifest.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+      if (manifest.schemaVersion < 3) {
         throw new StoreError(`不支持的资料库结构版本 ${String(manifest.schemaVersion)}。`)
       }
       let read
@@ -233,12 +233,16 @@ export class LibraryStore {
       const loaded = normalizeLoaded(read.raw, now)
       const before = structuredClone(loaded)
       const migrations = migrateStoredCredentialRefs(loaded)
+      const upgradeStorage = manifest.schemaVersion < LIBRARY_SCHEMA_VERSION
       const store = new LibraryStore(options, loaded, read.layout, migrations)
-      if (migrations.length > 0) {
+      if (migrations.length > 0 || upgradeStorage) {
         loaded.revision = before.revision + 1
         loaded.updatedAt = now
         store.initState = 'initializing'
-        store.beginInit(store.persistDataChange(before, loaded, read.layout), 'recovery-failed')
+        // For a storage upgrade the diff baseline must be the on-disk shape
+        // (old single-category entries), so every changed shard is rewritten.
+        const baseline = upgradeStorage ? read.raw : before
+        store.beginInit(store.persistDataChange(baseline, loaded, read.layout), 'recovery-failed')
       }
       return store
     }
@@ -565,11 +569,29 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
   const transcription = isRecord(settings.transcription) ? settings.transcription : {}
   const suggestionModel = isRecord(settings.suggestionModel) ? settings.suggestionModel : {}
   const collection = isRecord(settings.collection) ? settings.collection : {}
-  const entries = asArray<Entry>(migrated.entries).map((entry) => ({
-    ...entry,
-    tags: Array.isArray(entry.tags) ? entry.tags : [],
-    removedTags: Array.isArray(entry.removedTags) ? entry.removedTags : [],
-  }))
+  const entries = asArray<Entry & { categoryId?: unknown }>(migrated.entries).map((rawEntry) => {
+    const legacyId = typeof rawEntry.categoryId === 'string' ? rawEntry.categoryId : undefined
+    const ids = Array.isArray(rawEntry.categoryIds)
+      ? rawEntry.categoryIds.filter((id): id is string => typeof id === 'string' && id !== '')
+      : legacyId !== undefined && legacyId !== ''
+        ? [legacyId]
+        : []
+    const categoryIds = [...new Set(ids)]
+    const { categoryId: _legacyCategoryId, ...entry } = rawEntry
+    const categorySource: Entry['categorySource'] =
+      entry.categorySource === 'adopted' || entry.categorySource === 'manual'
+        ? entry.categorySource
+        : categoryIds.length > 0
+          ? 'manual'
+          : 'uncategorized'
+    return {
+      ...entry,
+      categoryIds,
+      categorySource,
+      tags: Array.isArray(entry.tags) ? entry.tags : [],
+      removedTags: Array.isArray(entry.removedTags) ? entry.removedTags : [],
+    }
+  })
   const conversationWorkspace =
     isRecord(settings.conversationWorkspace) &&
     typeof settings.conversationWorkspace.root === 'string' &&

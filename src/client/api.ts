@@ -19,7 +19,7 @@ import type {
   ListConversationsResponse,
 } from '../actions.js'
 import { ENDPOINT } from '../types.js'
-import type { EntryDetail, HealthSnapshot, LibrarySnapshot, Settings } from '../types.js'
+import type { EntryDetail, EntrySummary, HealthSnapshot, LibrarySnapshot, Settings } from '../types.js'
 
 /** Failure raised by the Host (or by a malformed response); `code` is stable. */
 export class ActionError extends Error {
@@ -151,7 +151,17 @@ function normalizeSnapshot(raw: LibrarySnapshot): LibrarySnapshot {
     ...(v as LibrarySnapshot),
     revision: typeof v.revision === 'number' && Number.isFinite(v.revision) ? v.revision : 0,
     generatedAt: typeof v.generatedAt === 'string' ? v.generatedAt : '',
-    entries: Array.isArray(v.entries) ? v.entries : [],
+    entries: Array.isArray(v.entries)
+      ? v.entries.map((entry) => {
+          const legacy = entry as EntrySummary & { categoryId?: unknown }
+          const categoryIds = Array.isArray(entry.categoryIds)
+            ? entry.categoryIds
+            : typeof legacy.categoryId === 'string'
+              ? [legacy.categoryId]
+              : []
+          return { ...entry, categoryIds }
+        })
+      : [],
     creators: Array.isArray(v.creators) ? v.creators : [],
     categories: Array.isArray(v.categories) ? v.categories : [],
     tags: Array.isArray(v.tags) ? v.tags : [],
@@ -208,7 +218,13 @@ export function createApi(connection: ClientConnectionLike, lifetimeSignal: Abor
     },
     async getEntry(id, signal) {
       const value = await call('getEntry', { id }, signal)
-      const detail = value && typeof value === 'object' && value.detail && typeof value.detail === 'object' ? value.detail : null
+      const detail =
+        value && typeof value === 'object' && value.detail && typeof value.detail === 'object'
+          ? {
+              ...value.detail,
+              categories: Array.isArray(value.detail.categories) ? value.detail.categories : [],
+            }
+          : null
       return { detail }
     },
     async search(req, signal) {

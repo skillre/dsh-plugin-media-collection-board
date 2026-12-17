@@ -52,7 +52,7 @@ function entryOf(overrides: Partial<Entry> & { id: string }): Entry {
     title: '测试视频',
     collectedAt: '2026-12-14T13:00:00.000Z',
     updatedAt: '2026-12-14T13:00:00.000Z',
-    categoryId: null,
+    categoryIds: [],
     categorySource: 'manual',
     tags: [],
     removedTags: [],
@@ -87,7 +87,7 @@ async function seedLibrary(
       createdAt: '2026-12-14T13:00:00.000Z',
       updatedAt: '2026-12-14T13:00:00.000Z',
     })
-    draft.entries.push(entryOf({ id: 'e1', creatorId: 'c1', categoryId: 'cat1' }))
+    draft.entries.push(entryOf({ id: 'e1', creatorId: 'c1', categoryIds: ['cat1'] }))
   })
   env.runtime.getWorkspaceRegistry = () => registry
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mcb-workdir-')))
@@ -108,8 +108,8 @@ async function setup(): Promise<{ env: TestEnv; registry: FakeWorkspaceRegistry;
 describe('conversation directory planning', () => {
   const data = {
     entries: [
-      entryOf({ id: 'e1', creatorId: 'c1', categoryId: 'cat1' }),
-      entryOf({ id: 'e2', creatorId: 'missing-creator', categoryId: 'missing-cat' }),
+      entryOf({ id: 'e1', creatorId: 'c1', categoryIds: ['cat1'] }),
+      entryOf({ id: 'e2', creatorId: 'missing-creator', categoryIds: ['missing-cat'] }),
     ],
     creators: [
       {
@@ -156,6 +156,22 @@ describe('conversation directory planning', () => {
     expect(all.nodeKey).toBe('all')
   })
 
+  it('uses the first assigned category as the primary folder for a multi-category entry', () => {
+    const multi = {
+      ...data,
+      entries: [entryOf({ id: 'e4', creatorId: 'c1', categoryIds: ['cat2', 'cat1'] })],
+      categories: [
+        ...data.categories,
+        { ...data.categories[0]!, id: 'cat2', name: '内容方法', order: 1 },
+      ],
+    }
+    const node = resolveConversationNode(multi, { kind: 'entry', entryId: 'e4' })
+    expect(node.nodeKey).toBe('entry-scope:douyin:c1:cat2')
+    expect(node.relativePath).toContain('/内容方法--')
+    expect(node.relativePath).not.toContain('/商业观察--')
+    expect(node.label).toBe('抖音 / 小Lin说 / 内容方法')
+  })
+
   it('removes tag conditions from the directory and does not put entry IDs into unresolved folders', () => {
     const tagScope: CollectionScope = {
       kind: 'tag',
@@ -184,7 +200,7 @@ describe('conversation directory planning', () => {
   it('keeps entries with a known creator but missing category under that creator in 未归类', () => {
     const dataWithPartial = {
       ...data,
-      entries: [entryOf({ id: 'e3', creatorId: 'c1', categoryId: 'gone' })],
+      entries: [entryOf({ id: 'e3', creatorId: 'c1', categoryIds: ['gone'] })],
     }
     const node = resolveConversationNode(dataWithPartial, { kind: 'entry', entryId: 'e3' })
     expect(node.nodeKey).toBe('entry-scope:douyin:c1:uncategorized')

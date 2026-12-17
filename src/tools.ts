@@ -131,7 +131,10 @@ function jsonResult(value: unknown): ToolContentBlock[] {
 function entryMeta(service: CollectionService, entry: Entry): Record<string, unknown> {
   const data = service.data
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
+  const categories = entry.categoryIds.flatMap((categoryId) => {
+    const category = data.categories.find((t) => t.id === categoryId)
+    return category === undefined ? [] : [{ id: category.id, name: category.name }]
+  })
   const presentation = activePresentation(entry)
   return {
     entryId: entry.id,
@@ -145,7 +148,7 @@ function entryMeta(service: CollectionService, entry: Entry): Record<string, unk
     platformLabel: platformLabel(entry.platform),
     videoId: entry.videoId ?? null,
     creator: creator !== undefined ? { id: creator.id, name: creator.name } : entry.authorName !== undefined ? { id: null, name: entry.authorName } : null,
-    category: category !== undefined ? { id: category.id, name: category.name } : null,
+    categories,
     categorySource: entry.categorySource,
     tags: (entry.tags ?? []).flatMap((binding) => {
       const tag = data.tags.find((item) => item.id === binding.tagId)
@@ -235,13 +238,16 @@ function resultEntry(service: CollectionService, id: string): Entry | undefined 
 function summaryBrief(summary: EntrySummary, service: CollectionService): Record<string, unknown> {
   const data = service.data
   const creator = summary.creatorId === undefined ? undefined : data.creators.find((c) => c.id === summary.creatorId)
-  const category = summary.categoryId === null ? undefined : data.categories.find((t) => t.id === summary.categoryId)
+  const categories = summary.categoryIds.flatMap((categoryId) => {
+    const category = data.categories.find((t) => t.id === categoryId)
+    return category === undefined ? [] : [category.name]
+  })
   return {
     entryId: summary.id,
     title: summary.title ?? '待识别视频',
     url: summary.url,
     creator: creator?.name ?? summary.authorName ?? null,
-    category: category?.name ?? '未归类',
+    categories,
     status: summary.status,
     alreadySaved: false,
   }
@@ -267,7 +273,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_tree',
       description:
-        '只读。列出收藏看板里的全局分类、未归类、标签计数与渠道/博主数量，帮助先确定要找的范围。条目正文不在结果里，需要时再用 collection_search / collection_read_entry 按需读取。',
+        '只读。列出收藏看板里的全局分类、未归类、标签计数与渠道/博主数量，帮助先确定要找的范围。一条收藏可以同时属于多个分类，所以分类计数之和可能大于全部收藏数；未归类只统计没有任何分类的条目。条目正文不在结果里，需要时再用 collection_search / collection_read_entry 按需读取。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: { schema: { type: 'object' }, render: (_args, value) => jsonResult(value) },
       isConcurrencySafe: () => true,
@@ -316,7 +322,7 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
               path: item.path,
               status: entry?.status ?? null,
               starred: entry?.starred ?? false,
-              categoryId: entry?.categoryId ?? null,
+              categoryIds: entry?.categoryIds ?? [],
               tags: entry !== undefined ? (entry.tags ?? []).map((binding) => binding.tagId) : [],
               collectedAt: entry?.collectedAt ?? null,
               updatedAt: entry?.updatedAt ?? null,
@@ -600,13 +606,15 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
     {
       name: 'collection_organize',
       description:
-        '写入（必须经用户确认）。按用户明确指令整理一条收藏：可改分类（categoryId 指定已有全局分类，categoryId:null 移入未归类，或用 categoryName 新建/复用全局分类）、星标（starred）、我的笔记（note，整段替换）。只修改传入的字段，未传入的保持不变；不会删除收藏，也不会覆盖用户未同意修改的内容。此工具不修改标签。',
+        '写入（必须经用户确认）。按用户明确指令整理一条收藏：可设置分类（categoryIds 完整替换为多个已有全局分类 ID；[] 表示清空为未归类；或用 categoryNames 完整替换，同名复用、不存在则新建）、星标（starred）、我的笔记（note，整段替换）。兼容旧的单分类参数 categoryId/categoryName，但新版多分类请使用 categoryIds/categoryNames，且新旧参数不能混用。只修改传入的字段，未传入的保持不变；不会删除收藏，也不会覆盖用户未同意修改的内容。此工具不修改标签。',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: '要整理的条目 ID。' },
-          categoryId: { type: ['string', 'null'], description: '已有全局分类 ID；传 null 表示移入未归类（并记为明确决定）。' },
-          categoryName: { type: 'string', description: '全局分类名称：同名分类已存在则复用，否则新建并移入。与 categoryId 不能同时传。' },
+          categoryIds: { type: 'array', items: { type: 'string' }, description: '完整替换为该条目的分类 ID 集合（可多个）；传 [] 清空分类成为未归类。会移除未列出的分类。' },
+          categoryNames: { type: 'array', items: { type: 'string' }, description: '完整替换为该条目的分类名称集合（可多个）：同名分类复用，不存在则新建；传 [] 清空分类成为未归类。与 categoryIds 不能同时传。' },
+          categoryId: { type: ['string', 'null'], deprecated: true, description: '旧版单分类参数：已有全局分类 ID；传 null 表示清空分类成为未归类。新用法请改用 categoryIds。' },
+          categoryName: { type: 'string', deprecated: true, description: '旧版单分类参数：全局分类名称：同名分类已存在则复用，否则新建并设为唯一分类。新用法请改用 categoryNames。' },
           starred: { type: 'boolean', description: '星标状态。' },
           note: { type: 'string', description: '新的「我的笔记」全文（整段替换；原笔记请先读取确认）。' },
         },
@@ -623,38 +631,70 @@ export function createCollectionToolDefinitions(service: CollectionService): Col
           if (entry === undefined) return toolError('not-found', '没有找到这条收藏。')
           const before = service.getEntryDetail(id)?.entry
           if (before === undefined) return toolError('not-found', '没有找到这条收藏。')
-          const patch: { categoryId?: string | null; starred?: boolean; note?: string } = {}
-          let createdCategoryName: string | undefined
-          if (args['categoryId'] !== undefined && args['categoryName'] !== undefined) {
-            return toolError('invalid-arguments', 'categoryId 与 categoryName 不能同时传入。')
+          const patch: { categoryIds?: string[]; starred?: boolean; note?: string } = {}
+          const createdCategoryNames: string[] = []
+          const categoryKeys = ['categoryIds', 'categoryNames', 'categoryId', 'categoryName']
+          const provided = categoryKeys.filter((key) => args[key] !== undefined)
+          if (provided.length > 1 || provided.some((key) => key === 'categoryIds' && args['categoryNames'] !== undefined)) {
+            return toolError('invalid-arguments', '分类参数只能选择一组：categoryIds、categoryNames、或旧的 categoryId / categoryName 二选一。')
           }
-          if (args['categoryId'] !== undefined) {
+          const resolveNames = async (raw: unknown): Promise<{ ok: true; ids: string[] } | { ok: false; error: Record<string, unknown> }> => {
+            if (!Array.isArray(raw)) return { ok: false, error: toolError('invalid-arguments', '分类名称必须是字符串数组。') }
+            const ids: string[] = []
+            for (const item of raw) {
+              if (typeof item !== 'string') return { ok: false, error: toolError('invalid-arguments', '分类名称必须是字符串数组。') }
+              const name = normalizeCategoryName(item)
+              if (name === '') return { ok: false, error: toolError('invalid-arguments', '分类名称不能为空。') }
+              const existing = service.data.categories.find((t) => normalizeCategoryName(t.name).toLowerCase() === name.toLowerCase())
+              if (existing !== undefined) {
+                if (!ids.includes(existing.id)) ids.push(existing.id)
+              } else {
+                const created = await service.createCategory({ name })
+                if (!ids.includes(created.id)) ids.push(created.id)
+                if (!createdCategoryNames.includes(created.name)) createdCategoryNames.push(created.name)
+              }
+            }
+            return { ok: true, ids }
+          }
+          if (args['categoryIds'] !== undefined) {
+            const raw = args['categoryIds']
+            if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string')) {
+              return toolError('invalid-arguments', 'categoryIds 必须是字符串数组。')
+            }
+            patch.categoryIds = [...new Set(raw as string[])]
+          } else if (args['categoryNames'] !== undefined) {
+            const resolved = await resolveNames(args['categoryNames'])
+            if (!resolved.ok) return resolved.error
+            patch.categoryIds = resolved.ids
+          } else if (args['categoryId'] !== undefined && args['categoryName'] !== undefined) {
+            return toolError('invalid-arguments', 'categoryId 与 categoryName 不能同时传入。')
+          } else if (args['categoryId'] !== undefined) {
             if (args['categoryId'] !== null && typeof args['categoryId'] !== 'string') return toolError('invalid-arguments', 'categoryId 必须是字符串或 null。')
-            patch.categoryId = args['categoryId'] as string | null
+            patch.categoryIds = args['categoryId'] === null ? [] : [args['categoryId'] as string]
           } else if (args['categoryName'] !== undefined) {
             const name = normalizeCategoryName(asString(args['categoryName']))
             if (name === '') return toolError('invalid-arguments', 'categoryName 不能为空。')
             const existing = service.data.categories.find((t) => normalizeCategoryName(t.name).toLowerCase() === name.toLowerCase())
             if (existing !== undefined) {
-              patch.categoryId = existing.id
+              patch.categoryIds = [existing.id]
             } else {
               const created = await service.createCategory({ name })
-              patch.categoryId = created.id
-              createdCategoryName = created.name
+              patch.categoryIds = [created.id]
+              createdCategoryNames.push(created.name)
             }
           }
           if (typeof args['starred'] === 'boolean') patch.starred = args['starred']
           if (typeof args['note'] === 'string') patch.note = args['note']
-          if (Object.keys(patch).length === 0) return toolError('invalid-arguments', '至少传入 categoryId、categoryName、starred、note 中的一个。')
+          if (Object.keys(patch).length === 0) return toolError('invalid-arguments', '至少传入 categoryIds、categoryNames、categoryId、categoryName、starred、note 中的一个。')
           await service.updateEntry({ id, patch })
           const after = service.data.entries.find((e) => e.id === id)
           return {
             ok: true,
             entryId: id,
             changed: Object.keys(patch),
-            ...(createdCategoryName !== undefined ? { createdCategory: createdCategoryName } : {}),
-            before: before === undefined ? null : { categoryId: before.categoryId, starred: before.starred, noteLength: before.note.length },
-            after: after === undefined ? null : { categoryId: after.categoryId, starred: after.starred, noteLength: after.note.length, categorySource: after.categorySource },
+            ...(createdCategoryNames.length > 0 ? { createdCategories: createdCategoryNames } : {}),
+            before: before === undefined ? null : { categoryIds: before.categoryIds, starred: before.starred, noteLength: before.note.length },
+            after: after === undefined ? null : { categoryIds: after.categoryIds, starred: after.starred, noteLength: after.note.length, categorySource: after.categorySource },
             message: '已按你的指令更新；未传入的字段保持不变。',
           }
         } catch (error) {
@@ -755,7 +795,16 @@ export function describeCollectionAction(
     const entry = service.data.entries.find((e) => e.id === id)
     const titleText = entry?.title ?? '未知条目'
     const changes: string[] = []
-    if (typeof args['categoryId'] === 'string') {
+    if (Array.isArray(args['categoryIds'])) {
+      const names = args['categoryIds'].map((categoryId) => {
+        const category = service.data.categories.find((t) => t.id === categoryId)
+        return category?.name ?? String(categoryId)
+      })
+      changes.push(names.length > 0 ? `分类 → ${names.join('、')}（完整替换）` : '分类 → 未归类（清空分类）')
+    } else if (Array.isArray(args['categoryNames'])) {
+      const names = args['categoryNames'].map((name) => String(name).trim()).filter((name) => name !== '')
+      changes.push(names.length > 0 ? `分类 → ${names.join('、')}（不存在的新建，完整替换）` : '分类 → 未归类（清空分类）')
+    } else if (typeof args['categoryId'] === 'string') {
       const category = service.data.categories.find((t) => t.id === args['categoryId'])
       changes.push(`分类 → ${category?.name ?? args['categoryId']}`)
     } else if (args['categoryId'] === null) {

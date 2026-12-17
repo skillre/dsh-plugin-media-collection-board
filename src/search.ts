@@ -29,13 +29,13 @@ export function isInScope(entry: Entry, scope: CollectionScope): boolean {
     case 'all':
       return true
     case 'uncategorized':
-      return entry.categoryId === null
+      return entry.categoryIds.length === 0
     case 'channel':
       return scope.platform === undefined || entry.platform === scope.platform
     case 'creator':
       return scope.creatorId === undefined || entry.creatorId === scope.creatorId
     case 'category':
-      return scope.categoryId === undefined || entry.categoryId === scope.categoryId
+      return scope.categoryId === undefined || entry.categoryIds.includes(scope.categoryId)
     case 'tag': {
       if (scope.range !== undefined && !isInScope(entry, scope.range)) return false
       const ids = Array.isArray(scope.tagIds) ? scope.tagIds.filter((id) => typeof id === 'string' && id !== '') : []
@@ -97,17 +97,28 @@ export function passesFilters(entry: Entry, filters: EntryFilters | undefined): 
 
 export function pathForEntry(data: LibraryData, entry: Entry): string[] {
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
+  const categoryNames = entry.categoryIds.flatMap((categoryId) => {
+    const category = data.categories.find((t) => t.id === categoryId)
+    return category === undefined ? [] : [category.name]
+  })
   return [
     platformLabel(entry.platform),
     creator?.name ?? entry.authorName ?? '未知博主',
-    category?.name ?? '未归类',
+    categoryNames.length > 0 ? categoryNames.join('、') : '未归类',
   ]
 }
 
 export function categoryNameOf(data: Pick<LibraryData, 'categories'>, categoryId: string | null): string | undefined {
   if (categoryId === null) return undefined
   return data.categories.find((category: Category) => category.id === categoryId)?.name
+}
+
+/** Display names of an entry's categories in its own assignment order. */
+export function categoryNamesOf(data: Pick<LibraryData, 'categories'>, entry: Pick<Entry, 'categoryIds'>): string[] {
+  return entry.categoryIds.flatMap((categoryId) => {
+    const category = data.categories.find((item) => item.id === categoryId)
+    return category === undefined ? [] : [category.name]
+  })
 }
 
 /** Counts used by the tree and the board header. */
@@ -126,8 +137,10 @@ export function buildCounts(data: Pick<LibraryData, 'entries'>): Counts {
     incomplete: 0,
   }
   for (const entry of data.entries) {
-    if (entry.categoryId === null) counts.uncategorized += 1
-    else counts.byCategory[entry.categoryId] = (counts.byCategory[entry.categoryId] ?? 0) + 1
+    if (entry.categoryIds.length === 0) counts.uncategorized += 1
+    for (const categoryId of new Set(entry.categoryIds)) {
+      counts.byCategory[categoryId] = (counts.byCategory[categoryId] ?? 0) + 1
+    }
     const tagIds = new Set((entry.tags ?? []).map((binding) => binding.tagId))
     if (tagIds.size > 0) counts.tagged += 1
     for (const tagId of tagIds) {
@@ -165,7 +178,10 @@ interface FieldHit {
 
 function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
   const creator = entry.creatorId === undefined ? undefined : data.creators.find((c) => c.id === entry.creatorId)
-  const category = entry.categoryId === null ? undefined : data.categories.find((t) => t.id === entry.categoryId)
+  const categories = entry.categoryIds.flatMap((categoryId) => {
+    const category = data.categories.find((t) => t.id === categoryId)
+    return category === undefined ? [] : [category]
+  })
   const hits: FieldHit[] = []
   if (entry.title !== undefined && entry.title !== '') hits.push({ field: 'title', text: entry.title })
   const presentation = activePresentation(entry)
@@ -177,7 +193,7 @@ function fieldHits(data: LibraryData, entry: Entry): FieldHit[] {
   }
   if (creator !== undefined) hits.push({ field: 'creator', text: creator.name })
   else if (entry.authorName !== undefined) hits.push({ field: 'creator', text: entry.authorName })
-  if (category !== undefined) hits.push({ field: 'category', text: category.name })
+  for (const category of categories) hits.push({ field: 'category', text: category.name })
   for (const binding of entry.tags ?? []) {
     const tag = data.tags.find((item) => item.id === binding.tagId)
     if (tag !== undefined) hits.push({ field: 'tag', text: tag.name })

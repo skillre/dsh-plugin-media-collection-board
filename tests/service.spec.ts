@@ -82,7 +82,7 @@ describe('import → transcript → suggestion', () => {
     const { entryId, taskId } = await importOne(e, VIDEO_URL, '为什么收藏：因为讲得清楚')
     // Entry exists immediately, before the background work finishes.
     expect(e.service.data.entries).toHaveLength(1)
-    expect(e.service.data.entries[0]).toMatchObject({ id: entryId, categoryId: null, categorySource: 'uncategorized', status: { transcript: 'queued' } })
+    expect(e.service.data.entries[0]).toMatchObject({ id: entryId, categoryIds: [], categorySource: 'uncategorized', status: { transcript: 'queued' } })
     expect(e.service.data.entries[0]!.note).toBe('为什么收藏：因为讲得清楚')
 
     await waitFor(e)
@@ -110,10 +110,9 @@ describe('import → transcript → suggestion', () => {
     expect(entry.suggestion?.status).toBe('adopted')
     expect(entry.suggestion?.candidate).toEqual({ kind: 'new', name: '内容方法' })
     // Default behaviour: the AI category is created and applied immediately.
-    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categoryIds).toEqual([data.categories[0]!.id])
     expect(entry.categorySource).toBe('adopted')
     expect(data.categories.map((category) => category.name)).toEqual(['内容方法'])
-    expect(data.categories[0]?.id).toBe(entry.categoryId)
 
     // Temporary media is gone after the task.
     expect(existsSync(join(e.store.tmpDir, taskId))).toBe(false)
@@ -171,14 +170,14 @@ describe('import → transcript → suggestion', () => {
     const entry = e.service.data.entries[0]!
     const created = e.service.data.categories.find((category) => category.name === '内容方法')!
     expect(created).toBeTruthy()
-    expect(entry.categoryId).toBe(created.id)
+    expect(entry.categoryIds).toEqual([created.id])
     expect(entry.categorySource).toBe('adopted')
     expect(entry.suggestion?.status).toBe('adopted')
     expect(e.service.data.categories).toHaveLength(1)
     await expect(e.service.regenerateSuggestion({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
     const task = await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.categoryId).toBe(created.id)
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([created.id])
     expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
     expect(e.service.data.tasks.find((t) => t.id === task.taskId)?.state).toBe('succeeded')
   })
@@ -189,7 +188,7 @@ describe('import → transcript → suggestion', () => {
     const { entryId } = await importOne(e)
     await waitFor(e)
     const entry = e.service.data.entries[0]!
-    expect(entry.categoryId).toBe(existing.id)
+    expect(entry.categoryIds).toEqual([existing.id])
     expect(entry.categorySource).toBe('adopted')
     expect(entry.suggestion?.candidate).toMatchObject({ kind: 'existing', categoryName: '商业观察', categoryId: existing.id })
     expect(e.service.data.categories).toHaveLength(1)
@@ -210,7 +209,7 @@ describe('import → transcript → suggestion', () => {
     const entry = e.service.data.entries[0]!
     expect(entry.transcript?.state).not.toBe('ready')
     expect(entry.transcript?.text ?? '').toBe('')
-    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categoryIds.length).toBeGreaterThan(0)
     expect(entry.categorySource).toBe('adopted')
     expect(entry.suggestion?.basis).toBe('caption')
     expect(e.service.data.categories.map((category) => category.name)).toContain('内容方法')
@@ -223,7 +222,7 @@ describe('import → transcript → suggestion', () => {
     const { entryId } = await importOne(e)
     await waitFor(e)
     const entry = e.service.data.entries.find((item) => item.id === entryId)!
-    expect(entry.categoryId).toBeNull()
+    expect(entry.categoryIds).toEqual([])
     expect(entry.categorySource).toBe('uncategorized')
     expect(e.service.data.categories).toHaveLength(0)
   })
@@ -234,7 +233,7 @@ describe('import → transcript → suggestion', () => {
     await waitFor(e)
     await e.store.mutate((draft) => {
       const entry = draft.entries.find((item) => item.id === entryId)!
-      entry.categoryId = null
+      entry.categoryIds = []
       entry.categorySource = 'uncategorized'
       entry.suggestion = {
         id: 'legacy-suggestion',
@@ -255,7 +254,8 @@ describe('import → transcript → suggestion', () => {
     const entry = e.service.data.entries.find((item) => item.id === entryId)!
     expect(entry.categorySource).toBe('adopted')
     expect(entry.suggestion?.status).toBe('adopted')
-    expect(e.service.data.categories.find((category) => category.id === entry.categoryId)?.name).toBe('旧版分类')
+    expect(entry.categoryIds).toHaveLength(1)
+    expect(e.service.data.categories.find((category) => category.id === entry.categoryIds[0])?.name).toBe('旧版分类')
   })
 
   it('a manual classification wins: no further suggestion overwrites it', async () => {
@@ -263,15 +263,15 @@ describe('import → transcript → suggestion', () => {
     const { entryId } = await importOne(e)
     await waitFor(e)
     const entry = e.service.data.entries[0]!
-    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categoryIds.length).toBeGreaterThan(0)
     const category = await e.service.createCategory({ name: '我的主题' })
-    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: category.id, starred: true, note: '我的笔记' } })
-    expect(updated.categoryId).toBe(category.id)
+    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryIds: [category.id], starred: true, note: '我的笔记' } })
+    expect(updated.categoryIds).toEqual([category.id])
     expect(updated.categorySource).toBe('manual')
     // Refreshing the transcript must not move a manually-classified entry.
     await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
     await waitFor(e)
-    expect(e.service.data.entries[0]!.categoryId).toBe(category.id)
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([category.id])
     expect(e.service.data.entries[0]!.note).toBe('我的笔记')
     expect(e.service.data.entries[0]!.starred).toBe(true)
   })
@@ -325,7 +325,7 @@ describe('dedupe, persistence and deletion', () => {
     await waitFor(e)
     const entry = e.service.data.entries[0]!
     const category = await e.service.createCategory({ name: '商业观察' })
-    await e.service.updateEntry({ id: entryId, patch: { note: '持久化笔记', starred: true, categoryId: category.id } })
+    await e.service.updateEntry({ id: entryId, patch: { note: '持久化笔记', starred: true, categoryIds: [category.id] } })
     // Re-open the same directory through a fresh LibraryStore.
     const { LibraryStore } = await import('../src/store.js')
     const store2 = await LibraryStore.open({ dataDir: e.dataDir })
@@ -360,13 +360,13 @@ describe('categories', () => {
     const again = await e.service.createCategory({ name: ' #商业观察 ' })
     expect(again.id).toBe(a.id)
     const b = await e.service.createCategory({ name: '内容方法' })
-    await e.service.updateEntry({ id: entryId, patch: { categoryId: a.id } })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id] } })
     const reordered = await e.service.reorderCategories({ orderedIds: [b.id, a.id] })
     expect(reordered.map((t) => t.id)).toEqual([b.id, a.id])
     await expect(e.service.renameCategory({ id: a.id, name: '内容方法' })).rejects.toBeInstanceOf(ServiceError)
     const merged = await e.service.mergeCategories({ sourceId: a.id, targetId: b.id })
     expect(merged.removedCategoryId).toBe(a.id)
-    expect(e.service.data.entries[0]!.categoryId).toBe(b.id)
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([b.id])
     expect(e.service.data.categories).toHaveLength(1)
   })
 
@@ -376,14 +376,14 @@ describe('categories', () => {
     await waitFor(e)
     const a = await e.service.createCategory({ name: 'A' })
     const b = await e.service.createCategory({ name: 'B' })
-    await e.service.updateEntry({ id: entryId, patch: { categoryId: a.id } })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id] } })
     const moved = await e.service.deleteCategory({ id: a.id, moveTo: { kind: 'category', categoryId: b.id } })
     expect(moved.movedEntryIds).toEqual([entryId])
-    expect(e.service.data.entries[0]!.categoryId).toBe(b.id)
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([b.id])
     expect(e.service.data.entries).toHaveLength(1)
     const toUnclassified = await e.service.deleteCategory({ id: b.id, moveTo: { kind: 'uncategorized' } })
     expect(toUnclassified.movedEntryIds).toEqual([entryId])
-    expect(e.service.data.entries[0]!.categoryId).toBeNull()
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([])
     expect(e.service.data.entries[0]!.categorySource).toBe('manual')
     expect(e.service.data.categories).toHaveLength(0)
     const empty = await e.service.createCategory({ name: '空分类' })
@@ -411,27 +411,140 @@ describe('categories', () => {
     const entryB = e.service.data.entries.find((x) => x.id === b.createdIds[0])!
     expect(entryA.creatorId).not.toBe(entryB.creatorId)
     const category = await e.service.createCategory({ name: '全局分类' })
-    const updated = await e.service.updateEntry({ id: entryA.id, patch: { categoryId: category.id } })
-    expect(updated.categoryId).toBe(category.id)
-    expect(e.service.data.entries.find((x) => x.id === entryB.id)!.categoryId).toBeNull()
+    const updated = await e.service.updateEntry({ id: entryA.id, patch: { categoryIds: [category.id] } })
+    expect(updated.categoryIds).toEqual([category.id])
+    expect(e.service.data.entries.find((x) => x.id === entryB.id)!.categoryIds).toEqual([])
   })
 
   it('keeps a manual move to unclassified final until the user explicitly asks to reclassify', async () => {
     const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
     const { entryId } = await importOne(e)
     await waitFor(e)
-    expect(e.service.data.entries[0]!.categoryId).toBeTruthy()
-    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
+    expect(e.service.data.entries[0]!.categoryIds.length).toBeGreaterThan(0)
+    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryIds: [] } })
     expect(updated.categorySource).toBe('manual')
     await e.service.refreshEntry({ id: entryId, parts: ['transcript', 'suggest'] })
     await waitFor(e)
     expect(e.service.data.entries[0]!.categorySource).toBe('manual')
-    expect(e.service.data.entries[0]!.categoryId).toBeNull()
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([])
     // An explicit reclassify applies the result automatically.
     await e.service.regenerateSuggestion({ id: entryId })
     await waitFor(e)
     expect(e.service.data.entries[0]!.suggestion?.status).toBe('adopted')
-    expect(e.service.data.entries[0]!.categoryId).toBeTruthy()
+    expect(e.service.data.entries[0]!.categoryIds.length).toBeGreaterThan(0)
+  })
+
+  it('lets one entry belong to several categories and reflects every membership in detail, counts and search', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: '商业观察' })
+    const b = await e.service.createCategory({ name: '内容方法' })
+
+    // Duplicate IDs are de-duplicated while preserving the user's order.
+    const updated = await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id, b.id, a.id] } })
+    expect(updated.categoryIds).toEqual([a.id, b.id])
+    expect(updated.categorySource).toBe('manual')
+    const detail = e.service.getEntryDetail(entryId)!
+    expect(detail.categories.map((category) => category.id)).toEqual([a.id, b.id])
+
+    const snapshot = await e.service.snapshot()
+    expect(snapshot.counts.byCategory).toMatchObject({ [a.id]: 1, [b.id]: 1 })
+    expect(snapshot.counts.uncategorized).toBe(0)
+    expect(snapshot.entries.find((entry) => entry.id === entryId)?.categoryIds).toEqual([a.id, b.id])
+
+    // Each category scope includes the entry, and uncategorized excludes it.
+    const inA = e.service.search({ query: b.name, scope: { kind: 'category', categoryId: a.id } })
+    expect(inA.items.map((item) => item.entryId)).toEqual([entryId])
+    expect(inA.items[0]?.path.at(-1)).toBe('商业观察、内容方法')
+    const inB = e.service.search({ query: a.name, scope: { kind: 'category', categoryId: b.id } })
+    expect(inB.items.map((item) => item.entryId)).toEqual([entryId])
+    expect(e.service.search({ query: b.name, scope: { kind: 'uncategorized' } }).total).toBe(0)
+
+    // Clearing every category is an explicit manual "未归类" decision.
+    const cleared = await e.service.updateEntry({ id: entryId, patch: { categoryIds: [] } })
+    expect(cleared.categoryIds).toEqual([])
+    expect(cleared.categorySource).toBe('manual')
+    const afterClear = await e.service.snapshot()
+    expect(afterClear.counts.uncategorized).toBe(1)
+    expect(afterClear.counts.byCategory[a.id] ?? 0).toBe(0)
+    expect(afterClear.counts.byCategory[b.id] ?? 0).toBe(0)
+
+    // The deprecated single-category alias still works for older clients/tools.
+    const legacy = await e.service.updateEntry({ id: entryId, patch: { categoryId: b.id } })
+    expect(legacy.categoryIds).toEqual([b.id])
+    const legacyClear = await e.service.updateEntry({ id: entryId, patch: { categoryId: null } })
+    expect(legacyClear.categoryIds).toEqual([])
+  })
+
+  it('rejects unknown categories and mixed legacy/new category fields', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: '商业观察' })
+    const b = await e.service.createCategory({ name: '内容方法' })
+    await expect(
+      e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id, 'cat_missing'] } }),
+    ).rejects.toBeInstanceOf(ServiceError)
+    await expect(
+      e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id], categoryId: b.id } }),
+    ).rejects.toBeInstanceOf(ServiceError)
+    // A failed patch must not partially apply.
+    expect(e.service.data.entries[0]!.categoryIds).not.toContain('cat_missing')
+    const valid = await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id] } })
+    expect(valid.categoryIds).toEqual([a.id])
+  })
+
+  it('removes only the deleted category from multi-category entries and de-duplicates merged categories', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: 'A' })
+    const b = await e.service.createCategory({ name: 'B' })
+    const c = await e.service.createCategory({ name: 'C' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id, b.id] } })
+
+    // Deleting A without a destination is refused while it still has entries.
+    await expect(e.service.deleteCategory({ id: a.id })).rejects.toBeInstanceOf(ServiceError)
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([a.id, b.id])
+
+    // "Only remove this category": B stays, so the entry is not uncategorized.
+    const removed = await e.service.deleteCategory({ id: a.id, moveTo: { kind: 'uncategorized' } })
+    expect(removed.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([b.id])
+    expect(e.service.data.categories.map((category) => category.id)).not.toContain(a.id)
+
+    // Moving the deleted category to C adds C while keeping B.
+    const moved = await e.service.deleteCategory({ id: b.id, moveTo: { kind: 'category', categoryId: c.id } })
+    expect(moved.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([c.id])
+
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [c.id] } })
+    const d = await e.service.createCategory({ name: 'D' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [c.id, d.id] } })
+    // Merging C into D when the entry already has D must not duplicate it.
+    const merged = await e.service.mergeCategories({ sourceId: c.id, targetId: d.id })
+    expect(merged.movedEntryIds).toEqual([entryId])
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([d.id])
+    const detail = e.service.getEntryDetail(entryId)!
+    expect(detail.categories.map((category) => category.id)).toEqual([d.id])
+  })
+
+  it('does not overwrite a manual multi-category choice on refresh or auto-classification', async () => {
+    const e = await env({ runtime: { llm: routedPresentationLlm([]) } })
+    await e.service.updateSettings({ patch: { autoSuggest: false } })
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: '商业观察' })
+    const b = await e.service.createCategory({ name: '内容方法' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [a.id, b.id] } })
+    await e.service.updateSettings({ patch: { autoSuggest: true } })
+    await e.service.refreshEntry({ id: entryId, parts: ['suggest'] })
+    await waitFor(e)
+    const entry = e.service.data.entries.find((item) => item.id === entryId)!
+    expect(entry.categoryIds).toEqual([a.id, b.id])
+    expect(entry.categorySource).toBe('manual')
+    await expect(e.service.regenerateSuggestion({ id: entryId })).rejects.toBeInstanceOf(ServiceError)
   })
 })
 

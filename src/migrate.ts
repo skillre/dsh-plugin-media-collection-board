@@ -212,7 +212,7 @@ export function migrateV1ToV2(raw: Record<string, unknown>, now: string): Librar
     const entry = { ...html } as unknown as Record<string, unknown>
     delete entry.themeId
     delete entry.themeSource
-    entry.categoryId = oldThemeId
+    entry.categoryIds = oldThemeId === null ? [] : [oldThemeId]
     // v1 lost whether a null theme came from a manual "move back" or from
     // never deciding. Keep it a manual decision so suggestions do not pop up
     // on a migrated library; new imports use 'uncategorized'.

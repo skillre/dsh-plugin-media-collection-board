@@ -60,7 +60,12 @@ const actionSchemas: Record<CollectionAction, z.ZodTypeAny> = {
       action: z.literal('updateEntry'),
       id,
       patch: z
-        .object({ note: z.string().max(200000).optional(), starred: z.boolean().optional(), categoryId: z.string().nullable().optional() })
+        .object({
+          note: z.string().max(200000).optional(),
+          starred: z.boolean().optional(),
+          categoryIds: z.array(id).max(200).optional(),
+          categoryId: z.string().nullable().optional(),
+        })
         .strict(),
     })
     .strict(),

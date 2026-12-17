@@ -263,10 +263,10 @@ export function scopeCount(scope: CollectionScope | null | undefined, counts: Li
 export function inScope(entry: EntrySummary, scope: CollectionScope | null | undefined): boolean {
   const s = scope ?? { kind: 'all' }
   if (s.kind === 'all') return true
-  if (s.kind === 'uncategorized') return entry.categoryId === null
+  if (s.kind === 'uncategorized') return entry.categoryIds.length === 0
   if (s.kind === 'channel') return entry.platform === s.platform
   if (s.kind === 'creator') return entry.creatorId === s.creatorId
-  if (s.kind === 'category') return entry.categoryId === s.categoryId
+  if (s.kind === 'category') return entry.categoryIds.includes(s.categoryId ?? '')
   if (s.kind === 'tag') {
     if (s.range !== undefined && !inScope(entry, s.range)) return false
     const ids = s.tagIds ?? []
@@ -823,7 +823,9 @@ export function buildEntryMarkdown(detail: EntryDetail, extras: MarkdownExtras =
   lines.push(`- 平台：${platformLabel(entry.platform)}`)
   const author = entry.authorName || detail.creator?.name || extras.creatorName || '未知博主'
   lines.push(`- 博主：${author}`)
-  const categoryName = detail.category?.name ?? extras.categoryName
+  const detailCategories = detail.categories ?? []
+  const categoryName =
+    detailCategories.length > 0 ? detailCategories.map((category) => category.name).join('、') : extras.categoryName
   lines.push(`- 分类：${categoryName ? categoryName : '未归类'}`)
   if (extras.tags !== undefined && extras.tags.length > 0) {
     lines.push(`- 标签：${extras.tags.map((tag) => `${tag.origins.includes('ai') ? 'AI ' : ''}${tag.origins.includes('caption') ? '#' : ''}${tag.name}`).join('、')}`)

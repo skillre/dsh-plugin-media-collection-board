@@ -71,6 +71,38 @@ describe('collection transport', () => {
     expect((missing.json.result as { ok: true; value: { detail: null } }).value.detail).toBeNull()
   })
 
+  it('accepts a multi-category updateEntry payload over the route', async () => {
+    const e = await env()
+    const route = createCollectionRoute(e.service)
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: '商业观察' })
+    const b = await e.service.createCategory({ name: '内容方法' })
+    const updated = await post(
+      route,
+      envelope({ action: 'updateEntry', id: entryId, patch: { categoryIds: [a.id, b.id] } }),
+    )
+    expect(updated.status).toBe(200)
+    const updatedResult = updated.json.result as { ok: true; value: { entry: { categoryIds: string[] } } }
+    expect(updatedResult.ok).toBe(true)
+    expect(updatedResult.value.entry.categoryIds).toEqual([a.id, b.id])
+
+    const detail = await post(route, envelope({ action: 'getEntry', id: entryId }))
+    const detailResult = detail.json.result as {
+      ok: true
+      value: { detail: { categories: { id: string; name: string }[] } }
+    }
+    expect(detailResult.value.detail.categories.map((category) => category.name)).toEqual(['商业观察', '内容方法'])
+
+    const malformed = await post(
+      route,
+      envelope({ action: 'updateEntry', id: entryId, patch: { categoryIds: 'not-an-array' } }),
+    )
+    expect((malformed.json.result as { ok: false; error: { code: string } }).error.code).toBe(
+      'media-collection/invalid-request',
+    )
+  })
+
   it('rejects malformed envelopes, wrong method, wrong content type and invalid payloads', async () => {
     const e = await env()
     const route = createCollectionRoute(e.service)

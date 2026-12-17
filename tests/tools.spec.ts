@@ -202,9 +202,9 @@ describe('write confirmation and organize/refresh', () => {
 
     const organized = await call(byName(defs, 'collection_organize'), { id: entryId, categoryName: '内容方法', starred: true })
     expect(organized).toMatchObject({ ok: true, entryId })
-    expect(organized.changed).toEqual(expect.arrayContaining(['categoryId', 'starred']))
+    expect(organized.changed).toEqual(expect.arrayContaining(['categoryIds', 'starred']))
     let entry = e.service.data.entries[0]!
-    expect(entry.categoryId).toBeTruthy()
+    expect(entry.categoryIds.length).toBeGreaterThan(0)
     expect(entry.categorySource).toBe('manual')
     expect(entry.starred).toBe(true)
     expect(entry.note).toBe('原有笔记')
@@ -213,7 +213,7 @@ describe('write confirmation and organize/refresh', () => {
     const again = await call(byName(defs, 'collection_organize'), { id: entryId, categoryId: null })
     expect(again).toMatchObject({ ok: true })
     entry = e.service.data.entries[0]!
-    expect(entry.categoryId).toBeNull()
+    expect(entry.categoryIds).toEqual([])
     expect(entry.starred).toBe(true)
     expect(entry.note).toBe('原有笔记')
     expect(e.service.data.categories).toHaveLength(1)
@@ -226,6 +226,60 @@ describe('write confirmation and organize/refresh', () => {
     // No delete tool exists; organize refuses unknown ids cleanly.
     const missing = await call(byName(defs, 'collection_organize'), { id: 'ent_missing', starred: true })
     expect(missing).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('organize sets several categories at once and the read tools expose every membership', async () => {
+    const e = await env()
+    const defs = createCollectionToolDefinitions(e.service)
+    const preview = await call(byName(defs, 'collection_preview_import'), { text: VIDEO_URL })
+    const candidateUrl = (preview.candidates as { url: string }[])[0]!.url
+    const imported = await call(byName(defs, 'collection_import_selected'), { previewToken: preview.previewToken, urls: [candidateUrl] })
+    const entryId = (imported.createdIds as string[])[0]!
+    await waitFor(e)
+    const a = await e.service.createCategory({ name: '工具测试甲' })
+    const b = await e.service.createCategory({ name: '工具测试乙' })
+
+    const organized = await call(byName(defs, 'collection_organize'), { id: entryId, categoryIds: [a.id, b.id] })
+    expect(organized).toMatchObject({ ok: true, entryId })
+    expect(organized.changed).toContain('categoryIds')
+    expect(organized.after).toMatchObject({ categoryIds: [a.id, b.id] })
+    expect(e.service.data.entries[0]!.categoryIds).toEqual([a.id, b.id])
+
+    const meta = await call(byName(defs, 'collection_read_entry'), { id: entryId, section: 'metadata' })
+    expect((meta.metadata as { categories: { id: string; name: string }[] }).categories).toEqual([
+      { id: a.id, name: '工具测试甲' },
+      { id: b.id, name: '工具测试乙' },
+    ])
+    const search = await call(byName(defs, 'collection_search'), { query: '工具测试乙' })
+    expect((search.items as { entryId: string; categoryIds: string[] }[])[0]).toMatchObject({
+      entryId,
+      categoryIds: [a.id, b.id],
+    })
+    const description = describeCollectionAction(e.service, 'collection_organize', { id: entryId, categoryIds: [a.id, b.id] })
+    expect(description.reason).toContain('工具测试甲')
+    expect(description.reason).toContain('工具测试乙')
+    expect(description.reason).toContain('完整替换')
+
+    // categoryNames is a complete replacement and creates missing categories.
+    const byNameResult = await call(byName(defs, 'collection_organize'), {
+      id: entryId,
+      categoryNames: ['工具测试甲', '工具测试新分类'],
+    })
+    expect(byNameResult).toMatchObject({ ok: true })
+    expect(byNameResult.createdCategories).toEqual(['工具测试新分类'])
+    const afterNames = e.service.data.entries[0]!.categoryIds
+    expect(afterNames).toHaveLength(2)
+    expect(afterNames).toContain(a.id)
+    expect(e.service.data.categories.find((category) => category.id === afterNames[1])?.name).toBe('工具测试新分类')
+
+    // Mixing the new multi-category fields with legacy single-category fields is rejected.
+    const conflict = await call(byName(defs, 'collection_organize'), {
+      id: entryId,
+      categoryIds: [a.id],
+      categoryId: b.id,
+    })
+    expect(conflict).toMatchObject({ ok: false, error: { code: 'invalid-arguments' } })
+    expect(e.service.data.entries[0]!.categoryIds).toEqual(afterNames)
   })
 
   it('refresh is gated and creates a background task for the specified parts only', async () => {

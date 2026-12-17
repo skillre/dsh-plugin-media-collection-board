@@ -70,7 +70,7 @@ function entry(overrides: Partial<EntrySummary> & { id: string }): EntrySummary 
     url: 'https://www.douyin.com/video/' + overrides.id,
     collectedAt: '2024-05-02T10:00:00',
     updatedAt: '2024-05-02T10:00:00',
-    categoryId: null,
+    categoryIds: [],
     categorySource: 'uncategorized',
     tags: [],
     starred: false,
@@ -183,7 +183,7 @@ function fullEntry(overrides: Partial<Entry> = {}): Entry {
     title: '一条测试收藏',
     collectedAt: '2024-05-02T10:00:00',
     updatedAt: '2024-05-02T10:00:00',
-    categoryId: 't1',
+    categoryIds: ['t1'],
     categorySource: 'adopted',
     starred: false,
     note: '原有笔记',
@@ -249,7 +249,7 @@ function fakeApi(snapshot: LibrarySnapshot, detail?: EntryDetail | null): Collec
     restoreEntryTag: vi.fn(async () => ({ entry: snapshot.entries[0] })),
     regenerateEntryTags: vi.fn(async () => ({ entry: snapshot.entries[0] })),
     dismissMigration: vi.fn(async () => ({ dismissed: true })),
-    adoptSuggestion: vi.fn(async () => ({ entry: snapshot.entries[0], previousCategoryId: null })),
+    adoptSuggestion: vi.fn(async () => ({ entry: snapshot.entries[0], previousCategoryIds: [] })),
     dismissSuggestion: vi.fn(async () => ({ entry: snapshot.entries[0] })),
     regenerateSuggestion: vi.fn(async () => ({ entry: snapshot.entries[0] })),
   }
@@ -442,9 +442,13 @@ describe('scope mapping and labels', () => {
     expect(scopeCount({ kind: 'channel', platform: 'douyin' }, counts)).toBe(5)
     expect(scopeCount({ kind: 'creator', creatorId: 'c1' }, counts)).toBe(3)
     expect(scopeCount({ kind: 'category', categoryId: 't1' }, counts)).toBe(2)
-    expect(inScope(entry({ id: 'x', categoryId: null }), { kind: 'uncategorized' })).toBe(true)
-    expect(inScope(entry({ id: 'x', categoryId: 't1', creatorId: 'c1' }), { kind: 'category', creatorId: 'c1', categoryId: 't1' })).toBe(true)
-    expect(inScope(entry({ id: 'x', categoryId: 't2', creatorId: 'c1' }), { kind: 'category', creatorId: 'c1', categoryId: 't1' })).toBe(false)
+    expect(inScope(entry({ id: 'x', categoryIds: [] }), { kind: 'uncategorized' })).toBe(true)
+    expect(inScope(entry({ id: 'x', categoryIds: ['t1'], creatorId: 'c1' }), { kind: 'category', creatorId: 'c1', categoryId: 't1' })).toBe(true)
+    expect(inScope(entry({ id: 'x', categoryIds: ['t2'], creatorId: 'c1' }), { kind: 'category', creatorId: 'c1', categoryId: 't1' })).toBe(false)
+    expect(
+      inScope(entry({ id: 'x', categoryIds: ['t1', 't2'] }), { kind: 'category', categoryId: 't2' }),
+    ).toBe(true)
+    expect(inScope(entry({ id: 'x', categoryIds: ['t1'] }), { kind: 'uncategorized' })).toBe(false)
     expect(inScope(entry({ id: 'x', platform: 'douyin' }), { kind: 'channel', platform: 'douyin' })).toBe(true)
     expect(inScope(entry({ id: 'x', creatorId: 'c1' }), { kind: 'creator', creatorId: 'c1' })).toBe(true)
   })
@@ -627,7 +631,7 @@ describe('markdown export', () => {
     const detail: EntryDetail = {
       entry: fullEntry({ title: '一条测试收藏' }),
       creator: creator({ id: 'c1', name: '小Lin说' }),
-      category: category({ id: 't1', name: '商业观察' }),
+      categories: [category({ id: 't1', name: '商业观察' })],
       tasks: [],
       conversations: [],
     }
@@ -660,6 +664,7 @@ describe('markdown export', () => {
         },
         note: '',
       }),
+      categories: [],
       tasks: [],
       conversations: [],
     }
@@ -705,7 +710,7 @@ describe('BoardPage smoke', () => {
       id: 'e1',
       title: '一条测试收藏',
       durationSeconds: 465,
-      categoryId: 't1',
+      categoryIds: ['t1'],
       creatorId: 'c1',
       suggestion: suggestion({ status: 'ready' }),
     })
@@ -730,7 +735,7 @@ describe('BoardPage smoke', () => {
     const detail: EntryDetail = {
       entry: fullEntry(),
       creator: creator({ id: 'c1', name: '小Lin说' }),
-      category: category({ id: 't1', name: '商业观察' }),
+      categories: [category({ id: 't1', name: '商业观察' })],
       tasks: [],
       conversations: [],
     }
@@ -804,6 +809,7 @@ describe('BoardPage smoke', () => {
         transcript: undefined,
         commentSnapshots: [],
       }),
+      categories: [],
       tasks: [failedTask],
       conversations: [],
     }
@@ -1151,11 +1157,12 @@ describe('layered title presentation UI', () => {
       title: longCaption,
       presentation,
       creatorId: 'c1',
-      categoryId: null,
+      categoryIds: [],
     })
     const detail: EntryDetail = {
-      entry: fullEntry({ id: 'e1', title: longCaption, presentation, categoryId: null, categorySource: 'uncategorized' }),
+      entry: fullEntry({ id: 'e1', title: longCaption, presentation, categoryIds: [], categorySource: 'uncategorized' }),
       creator: creator({ id: 'c1', name: '中本葱' }),
+      categories: [],
       tasks: [],
       conversations: [],
     }
@@ -1391,14 +1398,14 @@ describe('v0.3 sidebar, tags and move-to-category UI', () => {
       entry({
         id: 'e1',
         title: 'AI 一条',
-        categoryId: 't1',
+        categoryIds: ['t1'],
         creatorId: 'c1',
         tags: [{ tagId: ai.id, origins: ['ai'] }],
       }),
       entry({
         id: 'e2',
         title: '开源一条',
-        categoryId: 't1',
+        categoryIds: ['t1'],
         creatorId: 'c1',
         tags: [{ tagId: open.id, origins: ['caption'] }],
       }),
@@ -1442,7 +1449,7 @@ describe('v0.3 sidebar, tags and move-to-category UI', () => {
 
   it('moves a card to another global category through the direct category button', async () => {
     const entries = [
-      entry({ id: 'e1', title: '一条测试收藏', categoryId: null, categorySource: 'uncategorized', creatorId: 'c1' }),
+      entry({ id: 'e1', title: '一条测试收藏', categoryIds: [], categorySource: 'uncategorized', creatorId: 'c1' }),
     ]
     const snap = makeSnapshot({
       entries,
@@ -1466,14 +1473,97 @@ describe('v0.3 sidebar, tags and move-to-category UI', () => {
     render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
     await screen.findByText('一条测试收藏')
     fireEvent.click(screen.getByRole('button', { name: /更改分类（当前：未归类）/ }))
-    await screen.findByText('移到分类')
-    fireEvent.click(screen.getByRole('radio', { name: /内容方法/ }))
-    await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith({ id: 'e1', patch: { categoryId: 't2' } }))
+    await screen.findByText('选择分类')
+    fireEvent.click(screen.getByRole('checkbox', { name: /内容方法/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存（已选 1）' }))
+    await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith({ id: 'e1', patch: { categoryIds: ['t2'] } }))
+  })
+
+  it('lets one entry select several categories at once and shows all of them on the card', async () => {
+    const summary = entry({
+      id: 'e1',
+      title: '一条测试收藏',
+      categoryIds: ['t1'],
+      categorySource: 'manual',
+      creatorId: 'c1',
+    })
+    const snap = makeSnapshot({
+      entries: [summary],
+      creators: [creator({ id: 'c1', name: '小Lin说' })],
+      categories: [
+        category({ id: 't1', name: '商业观察' }),
+        category({ id: 't2', name: '内容方法', order: 1 }),
+        category({ id: 't3', name: '营销案例', order: 2 }),
+      ],
+      counts: {
+        all: 1,
+        uncategorized: 0,
+        byChannel: { douyin: 1 },
+        byCreator: { c1: 1 },
+        byCategory: { t1: 1 },
+        byTag: {},
+        tagged: 0,
+        tagAssignments: 0,
+        ready: 1,
+        processing: 0,
+        incomplete: 0,
+      },
+    })
+    const api = fakeApi(snap)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('一条测试收藏')
+    fireEvent.click(screen.getByRole('button', { name: /更改分类（当前：商业观察）/ }))
+    await screen.findByText('选择分类')
+    expect(screen.getByRole('checkbox', { name: /商业观察/ }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('checkbox', { name: /内容方法/ }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('checkbox', { name: /内容方法/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存（已选 2）' }))
+    await waitFor(() =>
+      expect(api.updateEntry).toHaveBeenCalledWith({ id: 'e1', patch: { categoryIds: ['t1', 't2'] } }),
+    )
+  })
+
+  it('shows several categories together and can clear them all to 未归类', async () => {
+    const summary = entry({
+      id: 'e1',
+      title: '双分类收藏',
+      categoryIds: ['t1', 't2'],
+      categorySource: 'manual',
+      creatorId: 'c1',
+    })
+    const snap = makeSnapshot({
+      entries: [summary],
+      creators: [creator({ id: 'c1', name: '小Lin说' })],
+      categories: [category({ id: 't1', name: '商业观察' }), category({ id: 't2', name: '内容方法', order: 1 })],
+      counts: {
+        all: 1,
+        uncategorized: 0,
+        byChannel: { douyin: 1 },
+        byCreator: { c1: 1 },
+        byCategory: { t1: 1, t2: 1 },
+        byTag: {},
+        tagged: 0,
+        tagAssignments: 0,
+        ready: 1,
+        processing: 0,
+        incomplete: 0,
+      },
+    })
+    const api = fakeApi(snap)
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('双分类收藏')
+    fireEvent.click(screen.getByRole('button', { name: /更改分类（当前：商业观察、内容方法）/ }))
+    await screen.findByText('选择分类')
+    expect(screen.getByRole('checkbox', { name: /商业观察/ }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('checkbox', { name: /内容方法/ }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /未归类（不选任何分类）/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存为未归类' }))
+    await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith({ id: 'e1', patch: { categoryIds: [] } }))
   })
 
   it('shows tags in the reading panel with provenance and removes one for this entry only', async () => {
     const aiTag: Tag = { id: 'tag-ai', name: 'AI工具', key: 'ai工具', createdAt: '2024-01-01T00:00:00', updatedAt: '2024-01-01T00:00:00' }
-    const summary = entry({ id: 'e1', title: '一条测试收藏', categoryId: 't1', creatorId: 'c1', tags: [{ tagId: aiTag.id, origins: ['ai'] }] })
+    const summary = entry({ id: 'e1', title: '一条测试收藏', categoryIds: ['t1'], creatorId: 'c1', tags: [{ tagId: aiTag.id, origins: ['ai'] }] })
     const detailEntry = fullEntry({
       tags: [{ tagId: aiTag.id, origins: [{ kind: 'ai', evidence: '第一段文字', transcriptVersion: 1, modelLabel: '测试模型', generatedAt: '2024-05-02T10:05:00' }], firstAddedAt: '2024-05-02T10:05:00', updatedAt: '2024-05-02T10:05:00' }],
       tagState: { status: 'ready', transcriptVersion: 1, generatedCount: 1, generatedAt: '2024-05-02T10:05:00', modelLabel: '测试模型' },
@@ -1488,7 +1578,7 @@ describe('v0.3 sidebar, tags and move-to-category UI', () => {
     const detail: EntryDetail = {
       entry: detailEntry,
       creator: creator({ id: 'c1', name: '小Lin说' }),
-      category: category({ id: 't1', name: '商业观察' }),
+      categories: [category({ id: 't1', name: '商业观察' })],
       tasks: [],
       conversations: [],
     }
@@ -1504,7 +1594,7 @@ describe('v0.3 sidebar, tags and move-to-category UI', () => {
   })
 
   it('shows the migration report with duplicate groups and allows explicit merge', async () => {
-    const entries = [entry({ id: 'e1', title: '迁移后的收藏', categoryId: 't1' })]
+    const entries = [entry({ id: 'e1', title: '迁移后的收藏', categoryIds: ['t1'] })]
     const snap = makeSnapshot({
       entries,
       categories: [category({ id: 't1', name: '商业观察（甲）' }), category({ id: 't2', name: '商业观察（乙）' })],

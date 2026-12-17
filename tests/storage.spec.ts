@@ -51,7 +51,7 @@ describe('sharded source storage', () => {
       schemaVersion: number
       revision: number
     }
-    expect(manifest.schemaVersion).toBe(3)
+    expect(manifest.schemaVersion).toBe(4)
     expect(manifest.revision).toBeGreaterThan(0)
     const files = walk(e.dataDir)
     const entryFiles = files.filter((item) => item.endsWith('/entry.json'))
@@ -126,7 +126,7 @@ describe('sharded source storage', () => {
     old.settings.conversationWorkspace = { root: '/tmp/root', boundAt: '2026-12-14T13:00:00.000Z' }
     await writeFile(join(dir, 'library.json'), JSON.stringify(old, null, 2), 'utf8')
     const store = await LibraryStore.open({ dataDir: dir, now: () => '2026-12-15T00:00:00.000Z' })
-    expect(store.snapshot().schemaVersion).toBe(3)
+    expect(store.snapshot().schemaVersion).toBe(4)
     expect(store.snapshot().settings.conversationWorkspace?.root).toBe('/tmp/root')
     expect(existsSync(join(dir, 'manifest.json'))).toBe(true)
     expect(existsSync(join(dir, 'library.json'))).toBe(false)
@@ -144,7 +144,7 @@ describe('sharded source storage', () => {
     await writeFile(join(dir, 'library.json'), JSON.stringify({ ...emptyLibrary('2026-12-14T13:00:00.000Z'), schemaVersion: 2 }), 'utf8')
     const store = LibraryStore.openSync({ dataDir: dir, durable: false })
     expect(store.storageState).toBe('migrating')
-    expect(store.snapshot().schemaVersion).toBe(3)
+    expect(store.snapshot().schemaVersion).toBe(4)
     await store.ready()
     expect(store.storageState).toBe('ready')
     expect(existsSync(join(dir, 'manifest.json'))).toBe(true)
@@ -208,6 +208,44 @@ describe('sharded source storage', () => {
     expect(again.snapshot().entries[0]!.note).toBe('before-uncommitted')
     expect(existsSync(join(e.dataDir, 'journal', 'tx-uncommitted-test'))).toBe(false)
     await again.close()
+  })
+
+  it('upgrades a schema-v3 shard with a single categoryId to schema 4 multi-category data', async () => {
+    const e = await env()
+    const { entryId } = await importOne(e)
+    await waitFor(e)
+    const category = await e.service.createCategory({ name: '商业观察' })
+    await e.service.updateEntry({ id: entryId, patch: { categoryIds: [category.id] } })
+    await e.store.close()
+
+    // Rewrite the on-disk v4 shape back to what 0.5.x wrote (schema 3).
+    const files = walk(e.dataDir)
+    const entryRel = files.find((item) => item.endsWith('/entry.json'))!
+    const entryAbs = join(e.dataDir, entryRel)
+    const legacyEntry = JSON.parse(readFileSync(entryAbs, 'utf8')) as Record<string, unknown>
+    legacyEntry.categoryId = (legacyEntry.categoryIds as string[])[0]
+    delete legacyEntry.categoryIds
+    writeFileSync(entryAbs, JSON.stringify(legacyEntry, null, 2), 'utf8')
+    const manifestAbs = join(e.dataDir, 'manifest.json')
+    const oldManifest = JSON.parse(readFileSync(manifestAbs, 'utf8')) as Record<string, unknown>
+    oldManifest.schemaVersion = 3
+    writeFileSync(manifestAbs, JSON.stringify(oldManifest, null, 2), 'utf8')
+
+    const reopened = await LibraryStore.open({ dataDir: e.dataDir, durable: false })
+    try {
+      const snapshot = reopened.snapshot()
+      expect(snapshot.schemaVersion).toBe(4)
+      const entry = snapshot.entries.find((item) => item.id === entryId)!
+      expect(entry.categoryIds).toEqual([category.id])
+      expect((entry as unknown as Record<string, unknown>).categoryId).toBeUndefined()
+      const manifest = JSON.parse(readFileSync(manifestAbs, 'utf8')) as { schemaVersion: number }
+      expect(manifest.schemaVersion).toBe(4)
+      const rewritten = JSON.parse(readFileSync(entryAbs, 'utf8')) as Record<string, unknown>
+      expect(rewritten.categoryIds).toEqual([category.id])
+      expect(rewritten.categoryId).toBeUndefined()
+    } finally {
+      await reopened.close()
+    }
   })
 
   it('ignores a post-downgrade library.json when a v3 manifest exists', async () => {

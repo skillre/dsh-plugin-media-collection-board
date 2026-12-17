@@ -100,7 +100,7 @@ describe('v1 → v2 migration', () => {
     const store = await LibraryStore.open({ dataDir: dir, now: () => FIXED })
     try {
       const data = store.snapshot()
-      expect(data.schemaVersion).toBe(3)
+      expect(data.schemaVersion).toBe(4)
       expect(data.migrationReport).toBeTruthy()
       const report = data.migrationReport!
       expect(report.categoriesMigrated).toBe(2)
@@ -121,14 +121,14 @@ describe('v1 → v2 migration', () => {
       expect(categoryById.get('thmA')!.name).toBe('商业观察（甲）')
       expect(categoryById.get('thmB')!.name).toBe('商业观察（乙）')
       const entryById = new Map(data.entries.map((entry) => [entry.id, entry]))
-      expect(entryById.get('e1')!.categoryId).toBe('thmA')
+      expect(entryById.get('e1')!.categoryIds).toEqual(['thmA'])
       expect(entryById.get('e1')!.categorySource).toBe('manual')
-      expect(entryById.get('e2')!.categoryId).toBe('thmB')
+      expect(entryById.get('e2')!.categoryIds).toEqual(['thmB'])
       expect(entryById.get('e2')!.categorySource).toBe('adopted')
       // Historical unclassified entries cannot be distinguished from an
       // explicit "move back"; they are conservatively manual and never
       // re-enter automatic suggestion.
-      expect(entryById.get('e3')!.categoryId).toBeNull()
+      expect(entryById.get('e3')!.categoryIds).toEqual([])
       expect(entryById.get('e3')!.categorySource).toBe('manual')
       const legacySuggestion = entryById.get('e3')!.suggestion!
       expect(legacySuggestion.status).toBe('stale')
@@ -144,7 +144,7 @@ describe('v1 → v2 migration', () => {
       expect(data.settings.autoTag).toBe(true)
 
       const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as { schemaVersion: number }
-      expect(manifest.schemaVersion).toBe(3)
+      expect(manifest.schemaVersion).toBe(4)
       expect(existsSync(join(dir, 'library.json'))).toBe(false)
       const categories = JSON.parse(await readFile(join(dir, 'catalogs', 'categories.json'), 'utf8')) as {
         categories: { name: string }[]
@@ -163,7 +163,7 @@ describe('v1 → v2 migration', () => {
       const moved = await service.mergeCategories({ sourceId: 'thmB', targetId: 'thmA' })
       expect(moved.removedCategoryId).toBe('thmB')
       expect(moved.movedEntryIds).toEqual(['e2'])
-      expect(store.snapshot().entries.find((entry) => entry.id === 'e2')!.categoryId).toBe('thmA')
+      expect(store.snapshot().entries.find((entry) => entry.id === 'e2')!.categoryIds).toEqual(['thmA'])
       expect(store.snapshot().categories).toHaveLength(1)
       expect(store.snapshot().migrationReport?.duplicateGroups).toEqual([])
       const renamed = await service.renameCategory({ id: 'thmA', name: '商业观察' })

@@ -11,7 +11,7 @@ export const PLUGIN_ID = 'skillre-media-collection-board'
 export const PANEL_ID = 'media-collection-board'
 export const ENDPOINT = 'media-collection'
 export const ROUTE_PATH = `/api/${ENDPOINT}`
-export const LIBRARY_SCHEMA_VERSION = 3
+export const LIBRARY_SCHEMA_VERSION = 4
 /** Every credential reference this plugin owns starts with this valid POSIX prefix. */
 export const CREDENTIAL_PREFIX = 'MEDIA_COLLECTION_BOARD_'
 /** Pre-fix prefix. The ':' can never be part of a DSH CredentialRef. */
@@ -333,8 +333,8 @@ export interface Entry {
   publishedAt?: string
   collectedAt: string
   updatedAt: string
-  /** null means the system "未归类" group. */
-  categoryId: string | null
+  /** Global categories this entry belongs to; empty means the system "未归类" group. */
+  categoryIds: string[]
   categorySource: CategorySource
   /** Current effective tag bindings; removed tags live in `removedTags`. */
   tags?: EntryTagBinding[]
@@ -372,7 +372,7 @@ export interface EntrySummary {
   publishedAt?: string
   collectedAt: string
   updatedAt: string
-  categoryId: string | null
+  categoryIds: string[]
   categorySource: CategorySource
   tags: EntryTagSummary[]
   tagState?: TaggingState
@@ -402,7 +402,8 @@ export interface EntryTagSummary {
 export interface EntryDetail {
   entry: Entry
   creator?: Creator
-  category?: Category
+  /** Categories the entry currently belongs to, in its own assignment order. */
+  categories: Category[]
   tasks: TaskRecord[]
   conversations: ConversationLink[]
 }
@@ -848,6 +849,12 @@ export interface UpdateEntryRequest {
   patch: {
     note?: string
     starred?: boolean
+    /** Complete set of section categories. An empty array means 未归类. */
+    categoryIds?: string[]
+    /**
+     * @deprecated Single-category alias kept for older clients and agent tools.
+     * `null` maps to an empty set. Prefer `categoryIds`.
+     */
     categoryId?: string | null
   }
 }
@@ -916,7 +923,8 @@ export interface AdoptSuggestionRequest {
 export interface AdoptSuggestionResponse {
   entry: EntrySummary
   createdCategory?: Category
-  previousCategoryId: string | null
+  /** Categories the entry had before the suggestion was adopted. */
+  previousCategoryIds: string[]
 }
 
 export interface DismissSuggestionRequest {
