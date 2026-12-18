@@ -268,10 +268,21 @@ export interface CommentSnapshot {
   note?: string
 }
 
-export type SuggestionKind = 'existing' | 'new' | 'none'
+export type SuggestionKind = 'existing' | 'new' | 'none' | 'multiple'
 export type SuggestionStatus = 'generating' | 'ready' | 'stale' | 'adopted' | 'dismissed' | 'none' | 'failed'
 /** Material the classifier actually used. Caption is the fallback when no transcript exists. */
 export type SuggestionBasis = 'transcript' | 'caption'
+
+/** One actionable category inside a suggestion candidate. */
+export interface SuggestionCandidateItem {
+  kind: 'existing' | 'new'
+  /** For `existing`: the category name as it existed when suggested. */
+  categoryName?: string
+  /** For `existing`: stable category id when it still exists. */
+  categoryId?: string
+  /** For `new`: proposed name. */
+  name?: string
+}
 
 export interface SuggestionCandidate {
   kind: SuggestionKind
@@ -281,6 +292,8 @@ export interface SuggestionCandidate {
   categoryId?: string
   /** For `new`: proposed name. */
   name?: string
+  /** For `multiple`: 2+ proposed categories in relevance order (max 3). */
+  items?: SuggestionCandidateItem[]
 }
 
 export interface CategorySuggestion {
@@ -976,7 +989,10 @@ export interface AdoptSuggestionRequest {
 
 export interface AdoptSuggestionResponse {
   entry: EntrySummary
+  /** First category created by this adoption (legacy single-category field). */
   createdCategory?: Category
+  /** All categories newly created by adopting a multi-category suggestion. */
+  createdCategories?: Category[]
   /** Categories the entry had before the suggestion was adopted. */
   previousCategoryIds: string[]
 }

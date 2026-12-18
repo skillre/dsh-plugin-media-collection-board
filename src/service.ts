@@ -72,6 +72,8 @@ import {
   type RestoreEntryTagRequest,
   type Settings,
   type SettingsView,
+  type SuggestionCandidate,
+  type SuggestionCandidateItem,
   type TaskRecord,
   type TaskState,
   type TaskStep,
@@ -136,7 +138,7 @@ import {
   type ExtractedTrustedTerm,
   type HotwordPlanDraft,
 } from './hotwords.js'
-import { generateCategorySuggestion, type SuggestionLlm } from './suggest.js'
+import { MAX_SUGGESTED_CATEGORIES, generateCategorySuggestion, type SuggestionLlm } from './suggest.js'
 import { extractHashtags, normalizeTagDisplayName, tagKey } from './tags.js'
 import { generateContentTags } from './tagging.js'
 import { displayHeadline, fallbackHeadline, needsPresentation, titleFingerprint } from './presentation.js'
@@ -393,6 +395,78 @@ const IMPORT_STEP_LABELS: Record<TaskStepKey, string> = {
 
 function newStep(key: TaskStepKey): TaskStep {
   return { key, label: IMPORT_STEP_LABELS[key], state: 'queued', attempts: 0 }
+}
+
+function suggestionCandidateItems(candidate: SuggestionCandidate | undefined): SuggestionCandidateItem[] {
+  if (candidate === undefined) return []
+  if (candidate.kind === 'multiple') {
+    if (!Array.isArray(candidate.items)) return []
+    return candidate.items.filter(
+      (item): item is SuggestionCandidateItem =>
+        item !== null && typeof item === 'object' && (item.kind === 'existing' || item.kind === 'new'),
+    )
+  }
+  if (candidate.kind === 'existing' || candidate.kind === 'new') return [candidate as SuggestionCandidateItem]
+  return []
+}
+
+function candidateFromSuggestionItems(items: SuggestionCandidateItem[]): SuggestionCandidate {
+  const unique: SuggestionCandidateItem[] = []
+  const seen = new Set<string>()
+  for (const item of items) {
+    const key =
+      item.kind === 'existing'
+        ? `existing:${item.categoryId ?? (item.categoryName ?? '').trim().toLowerCase()}`
+        : `new:${(item.name ?? '').trim().toLowerCase()}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(item)
+  }
+  if (unique.length === 0) return { kind: 'none' }
+  if (unique.length === 1) return unique[0]!
+  return { kind: 'multiple', items: unique }
+}
+
+function suggestionItemLabel(item: SuggestionCandidateItem): string {
+  return item.kind === 'existing' ? item.categoryName ?? '已有分类' : item.name ?? '未命名分类'
+}
+
+function renameSuggestionCategoryRef(suggestion: CategorySuggestion, categoryId: string, name: string): void {
+  for (const item of suggestionCandidateItems(suggestion.candidate)) {
+    if (item.kind === 'existing' && item.categoryId === categoryId) item.categoryName = name
+  }
+}
+
+function forgetSuggestionCategoryRef(suggestion: CategorySuggestion, categoryId: string): boolean {
+  let touched = false
+  for (const item of suggestionCandidateItems(suggestion.candidate)) {
+    if (item.kind === 'existing' && item.categoryId === categoryId) {
+      delete item.categoryId
+      touched = true
+    }
+  }
+  return touched
+}
+
+function replaceSuggestionCategoryRef(
+  suggestion: CategorySuggestion,
+  fromId: string,
+  toId: string,
+  toName: string,
+): void {
+  const candidate = suggestion.candidate
+  if (candidate === undefined) return
+  let touched = false
+  for (const item of suggestionCandidateItems(candidate)) {
+    if (item.kind === 'existing' && item.categoryId === fromId) {
+      item.categoryId = toId
+      item.categoryName = toName
+      touched = true
+    }
+  }
+  if (touched && candidate.kind === 'multiple') {
+    suggestion.candidate = candidateFromSuggestionItems(candidate.items ?? [])
+  }
 }
 
 function newImportSteps(): TaskStep[] {
@@ -1311,10 +1385,7 @@ export class CollectionService {
       category.name = name
       category.updatedAt = this.now()
       for (const entry of draft.entries) {
-        const suggestion = entry.suggestion
-        if (suggestion?.candidate?.kind === 'existing' && suggestion.candidate.categoryId === category.id) {
-          suggestion.candidate = { kind: 'existing', categoryId: category.id, categoryName: name }
-        }
+        if (entry.suggestion !== undefined) renameSuggestionCategoryRef(entry.suggestion, category.id, name)
       }
       result = category
     })
@@ -1381,9 +1452,8 @@ export class CollectionService {
       draft.categories = draft.categories.filter((item) => item.id !== category.id)
       for (const entry of draft.entries) {
         const s = entry.suggestion
-        if (s?.candidate?.kind === 'existing' && s.candidate.categoryId === category.id) {
-          if (s.status === 'ready') s.status = 'stale'
-          delete s.candidate.categoryId
+        if (s !== undefined && forgetSuggestionCategoryRef(s, category.id) && s.status === 'ready') {
+          s.status = 'stale'
         }
       }
       sortedCategories(draft.categories).forEach((item, index) => {
@@ -1413,9 +1483,7 @@ export class CollectionService {
           moved.push(entry.id)
         }
         const suggestion = entry.suggestion
-        if (suggestion?.candidate?.kind === 'existing' && suggestion.candidate.categoryId === source.id) {
-          suggestion.candidate = { kind: 'existing', categoryId: target.id, categoryName: target.name }
-        }
+        if (suggestion !== undefined) replaceSuggestionCategoryRef(suggestion, source.id, target.id, target.name)
       }
       draft.categories = draft.categories.filter((item) => item.id !== source.id)
       sortedCategories(draft.categories).forEach((item, index) => {
@@ -1859,62 +1927,108 @@ export class CollectionService {
       response = {
         entry: summaryOf(entry),
         ...(applied.createdCategory !== undefined ? { createdCategory: applied.createdCategory } : {}),
+        ...(applied.createdCategories.length > 0 ? { createdCategories: applied.createdCategories } : {}),
         previousCategoryIds: applied.previousCategoryIds,
       }
     })
     return response as AdoptSuggestionResponse
   }
 
-  /** Resolve a ready suggestion into an actual category. Used by both the
-   * manual "adopt" endpoint and the default automatic classifier. */
+  /**
+   * Resolve a ready suggestion into one or more actual categories. Used by
+   * both the manual "adopt" endpoint and the default automatic classifier.
+   * Multiple candidates are applied in order, deduplicated by target category;
+   * a missing existing category is skipped when other candidates still resolve.
+   */
   private applySuggestionInDraft(
     draft: LibraryData,
     entry: Entry,
     suggestion: CategorySuggestion,
-  ): { targetCategory: Category; createdCategory?: Category; previousCategoryIds: string[] } {
+  ): {
+    targetCategory: Category
+    targetCategories: Category[]
+    createdCategory?: Category
+    createdCategories: Category[]
+    previousCategoryIds: string[]
+  } {
     const previousCategoryIds = [...entry.categoryIds]
-    const candidate = suggestion.candidate
-    if (candidate === undefined || candidate.kind === 'none') throw new ServiceError('conflict', '这次没有可采用的建议。')
-    let createdCategory: Category | undefined
-    let targetCategory: Category | undefined
-    if (candidate.kind === 'existing') {
-      targetCategory = draft.categories.find((item) => item.id === candidate.categoryId)
-      if (targetCategory === undefined && candidate.categoryName !== undefined) {
-        targetCategory = draft.categories.find(
-          (item) => normalizeCategoryName(item.name).toLowerCase() === normalizeCategoryName(candidate.categoryName ?? '').toLowerCase(),
-        )
-      }
-      if (targetCategory === undefined) throw new ServiceError('conflict', '建议指向的分类已经不存在，请手动选择分类。')
-    } else {
-      const name = normalizeCategoryName(candidate.name ?? '')
-      if (name === '') throw new ServiceError('conflict', '建议的新分类名无效，请手动创建分类。')
-      targetCategory = draft.categories.find(
-        (item) => normalizeCategoryName(item.name).toLowerCase() === name.toLowerCase(),
-      )
-      if (targetCategory === undefined) {
-        targetCategory = {
-          id: this.newId('cat'),
-          name,
-          order: draft.categories.length,
-          createdAt: this.now(),
-          updatedAt: this.now(),
+    const rawItems = suggestionCandidateItems(suggestion.candidate)
+    if (rawItems.length === 0) throw new ServiceError('conflict', '这次没有可采用的建议。')
+    const targetCategories: Category[] = []
+    const createdCategories: Category[] = []
+    const resolvedItems: SuggestionCandidate[] = []
+    const seenTargetIds = new Set<string>()
+    for (const item of rawItems) {
+      if (resolvedItems.length >= MAX_SUGGESTED_CATEGORIES) break
+      let targetCategory: Category | undefined
+      let resolved: SuggestionCandidate
+      if (item.kind === 'existing') {
+        targetCategory = draft.categories.find((category) => category.id === item.categoryId)
+        if (targetCategory === undefined && item.categoryName !== undefined) {
+          const wanted = normalizeCategoryName(item.categoryName).toLowerCase()
+          targetCategory = draft.categories.find(
+            (category) => normalizeCategoryName(category.name).toLowerCase() === wanted,
+          )
         }
-        draft.categories.push(targetCategory)
-        createdCategory = targetCategory
+        if (targetCategory === undefined) continue
+        resolved = { kind: 'existing', categoryId: targetCategory.id, categoryName: targetCategory.name }
+      } else {
+        const name = normalizeCategoryName(item.name ?? '')
+        if (name === '') continue
+        targetCategory = draft.categories.find(
+          (category) => normalizeCategoryName(category.name).toLowerCase() === name.toLowerCase(),
+        )
+        if (targetCategory === undefined) {
+          targetCategory = {
+            id: this.newId('cat'),
+            name,
+            order: draft.categories.length,
+            createdAt: this.now(),
+            updatedAt: this.now(),
+          }
+          draft.categories.push(targetCategory)
+          createdCategories.push(targetCategory)
+        }
+        resolved = { kind: 'new', name: targetCategory.name }
+      }
+      const targetId = targetCategory.id
+      if (!seenTargetIds.has(targetId)) {
+        seenTargetIds.add(targetId)
+        targetCategories.push(targetCategory)
+        resolvedItems.push(resolved)
       }
     }
-    if (!entry.categoryIds.includes(targetCategory.id)) entry.categoryIds = [...entry.categoryIds, targetCategory.id]
+    if (targetCategories.length === 0) {
+      throw new ServiceError('conflict', '建议指向的分类已经不存在，请手动选择分类。')
+    }
+    for (const target of targetCategories) {
+      if (!entry.categoryIds.includes(target.id)) entry.categoryIds = [...entry.categoryIds, target.id]
+    }
     if (previousCategoryIds.length === 0 || entry.categorySource === 'uncategorized') entry.categorySource = 'adopted'
+    const finalCandidate = candidateFromSuggestionItems(
+      resolvedItems.map((item) =>
+        item.kind === 'existing'
+          ? {
+              kind: 'existing' as const,
+              ...(item.categoryId !== undefined ? { categoryId: item.categoryId } : {}),
+              ...(item.categoryName !== undefined ? { categoryName: item.categoryName } : {}),
+            }
+          : { kind: 'new' as const, ...(item.name !== undefined ? { name: item.name } : {}) },
+      ),
+    )
     entry.suggestion = {
       ...suggestion,
       status: 'adopted',
-      candidate:
-        candidate.kind === 'existing'
-          ? { kind: 'existing', categoryId: targetCategory.id, categoryName: targetCategory.name }
-          : { kind: 'new', name: targetCategory.name },
+      candidate: finalCandidate,
     }
     entry.updatedAt = this.now()
-    return { targetCategory, ...(createdCategory !== undefined ? { createdCategory } : {}), previousCategoryIds }
+    return {
+      targetCategory: targetCategories[0]!,
+      targetCategories,
+      ...(createdCategories[0] !== undefined ? { createdCategory: createdCategories[0] } : {}),
+      createdCategories,
+      previousCategoryIds,
+    }
   }
 
   private findEntryInDraft(draft: LibraryData, id: string): Entry | undefined {
@@ -2089,7 +2203,7 @@ export class CollectionService {
   ): Promise<{
     status: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded' | 'adopted'
     suggestion?: CategorySuggestion
-    adoptedCategoryName?: string
+    adoptedCategoryNames?: string[]
   }> {
     const data = this.store.snapshot()
     const entry = data.entries.find((item) => item.id === entryId)
@@ -2150,7 +2264,7 @@ export class CollectionService {
       return { status: aborted ? 'cancelled' : 'failed' }
     }
     let outcome: 'ready' | 'none' | 'failed' | 'cancelled' | 'discarded' | 'adopted' = 'discarded'
-    let adoptedCategoryName: string | undefined
+    let adoptedCategoryNames: string[] | undefined
     await this.store.mutate((draft) => {
       const current = draft.entries.find((item) => item.id === entryId)
       if (current === undefined) return
@@ -2174,10 +2288,10 @@ export class CollectionService {
       }
       // Default behaviour: write the model's classification immediately. A
       // category-resolution failure leaves the ready suggestion for manual adopt.
-      if (result.status === 'ready' && (result.candidate?.kind === 'existing' || result.candidate?.kind === 'new')) {
+      if (result.status === 'ready' && suggestionCandidateItems(result.candidate).length > 0) {
         try {
           const applied = this.applySuggestionInDraft(draft, current, result)
-          adoptedCategoryName = applied.targetCategory.name
+          adoptedCategoryNames = applied.targetCategories.map((category) => category.name)
           outcome = 'adopted'
           return
         } catch {
@@ -2194,7 +2308,7 @@ export class CollectionService {
     return {
       status: outcome,
       suggestion: result,
-      ...(adoptedCategoryName !== undefined ? { adoptedCategoryName } : {}),
+      ...(adoptedCategoryNames !== undefined ? { adoptedCategoryNames } : {}),
     }
   }
 
@@ -4379,14 +4493,17 @@ export class CollectionService {
     if (run.signal.aborted || result.status === 'cancelled') return { state: 'cancelled' }
     if (result.status === 'discarded') return { state: 'skipped', detail: '内容已变更或已归类，未采用本次建议' }
     if (result.status === 'adopted') {
-      return { state: 'done', detail: `已自动归类：${result.adoptedCategoryName ?? '新分类'}（可随时手动更改）` }
+      const adopted =
+        result.adoptedCategoryNames !== undefined && result.adoptedCategoryNames.length > 0
+          ? result.adoptedCategoryNames.join('、')
+          : '新分类'
+      return { state: 'done', detail: `已自动归类：${adopted}（可随时手动更改）` }
     }
     if (result.status === 'ready') {
-      const candidate = result.suggestion?.candidate
-      if (candidate?.kind === 'existing') {
-        return { state: 'done', detail: `待确认分类：${candidate.categoryName ?? ''}` }
+      const items = suggestionCandidateItems(result.suggestion?.candidate)
+      if (items.length > 0) {
+        return { state: 'done', detail: `待确认分类：${items.map(suggestionItemLabel).join('、')}` }
       }
-      if (candidate?.kind === 'new') return { state: 'done', detail: `待确认新分类：${candidate.name ?? ''}` }
       return { state: 'done', detail: '已生成分类建议（待用户确认）' }
     }
     if (result.status === 'failed') {

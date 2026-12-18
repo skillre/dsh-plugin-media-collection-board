@@ -585,6 +585,18 @@ export function suggestionView(suggestion: CategorySuggestion | null | undefined
     case 'generating':
       return { text: '正在自动归类…', tone: 'quiet', canAdopt: false, canRegenerate: false, canDismiss: false }
     case 'ready': {
+      if (candidate?.kind === 'multiple' && Array.isArray(candidate.items) && candidate.items.length > 0) {
+        const names = candidate.items.map((item) =>
+          item.kind === 'existing' ? item.categoryName ?? '已有分类' : item.name ?? '未命名分类',
+        )
+        return {
+          text: `建议分类：${names.join('、')}`,
+          tone: 'ready',
+          canAdopt: true,
+          canRegenerate: false,
+          canDismiss: true,
+        }
+      }
       if (candidate?.kind === 'existing') {
         return {
           text: `建议主题：${candidate.categoryName ?? '已有分类'}`,

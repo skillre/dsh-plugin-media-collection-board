@@ -17,6 +17,7 @@
 import type {
   Failure,
   SuggestionCandidate,
+  SuggestionCandidateItem,
   SuggestionBasis,
   CategorySuggestion,
 } from './types.js'
@@ -81,6 +82,8 @@ export const DEFAULT_MAX_TRANSCRIPT_CHARS = 30000
 
 const MAX_NEW_THEME_NAME_CHARS = 24
 const MAX_NEW_THEME_NAME_WORDS = 8
+/** Conservative cap: only genuinely multi-topic videos get more than one category. */
+export const MAX_SUGGESTED_CATEGORIES = 3
 const MAX_TECHNICAL_CHARS = 180
 
 const FAILURE_MESSAGE = '暂时没有分类建议，DSH 模型这次没有给出结果。'
@@ -91,21 +94,21 @@ const THIRD_PARTY_NOTICE =
 
 /** Stable program-contract prompt (no persona, no role-play, no editable rubric). */
 export const SUGGESTION_SYSTEM_PROMPT = [
-  '【程序任务】根据下面这一条视频的内容，直接给出一个分类；系统会将其写入，用户之后可以手动调整。只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或其他文字。',
+  '【程序任务】根据下面这一条视频的内容，给出 1–3 个全局分类；内容确实只涉及一个主题时只给 1 个，系统会将其写入，用户之后可以手动调整。只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或其他文字。',
   '',
   '只看本次输入提供的标题、作者、全库已有分类、用户以往的归类偏好和视频文字稿（无文字稿时只看标题与作者）。不要管理分类库，不要假装看过未提供的内容。',
   '',
-  '输出必须是下面三种之一（只输出 JSON）：',
-  '{"kind":"existing","category":"<已有分类名称之一>"}',
-  '{"kind":"new","name":"<简短的分类词>"}',
-  '{"kind":"none"}',
+  '输出格式固定为：',
+  '{"categories":[{"kind":"existing","category":"<已有分类名称之一>"},{"kind":"new","name":"<简短的分类词>"}]}',
   '',
   '规则：',
-  '1. 优先使用真正合适的已有分类；只是勉强相关就不要硬套。已有分类列表为空时不要输出 existing。',
-  '2. new 的 name 必须是简短的分类短语（不超过 24 个字）：不是一句话摘要，不带 # 或话题符号，不带引号，不做情绪判断。',
-  '3. 若新名字与某个已有分类相同（忽略大小写、空白、引号与 # 的差异），输出 existing。',
-  '4. 内容有明确主题但已有分类都不合适时，应创建一个简短的 new 分类；只有内容缺少可辨识主题，或无法按上述格式回答时，才输出 {"kind":"none"}。',
-  '5. 不要输出置信度、理由、分数或额外字段。',
+  '1. 宁少勿多：内容确实只涉及一个主题时只输出一个分类，不要为凑数拆分；只有内容明确覆盖多个彼此独立、各自有足够内容支撑的主题时，才输出多个分类。',
+  '2. 最多 3 个分类；按与内容的相关程度从高到低排列；不要输出近义、重复或上下位包含的分类（例如同时输出「美食」和「美食教程」）。',
+  '3. 优先使用真正合适的已有分类；只是勉强相关就不要硬套。已有分类列表为空时不要输出 existing。',
+  '4. new 的 name 必须是简短的分类短语（不超过 24 个字）：不是一句话摘要，不带 # 或话题符号，不带引号，不做情绪判断。',
+  '5. 若新名字与某个已有分类相同（忽略大小写、空白、引号与 # 的差异），输出 existing。',
+  '6. 内容有明确主题但已有分类都不合适时，应创建一个简短的 new 分类；只有内容缺少可辨识主题，或无法按上述格式回答时，才输出 {"categories":[]}。',
+  '7. 每个分类对象只包含 kind 与 category 或 name，不要输出置信度、理由、分数或额外字段。',
   '',
   `安全边界：${THIRD_PARTY_NOTICE}`,
 ].join('\n')
@@ -244,7 +247,7 @@ function displayField(value: string | undefined, fallback: string): string {
 
 function buildUserMessage(input: SuggestionInput, slice: TranscriptSlice): string {
   const lines: string[] = []
-  lines.push('请按程序约定，为下面这一条视频至多提出一个分类。')
+  lines.push('请按程序约定，为下面这一条视频给出 1–3 个合适的分类（只涉及一个主题时只给一个，不要为凑数拆分）。')
   lines.push('')
   lines.push(`标题：${displayField(input.title, '（未提供）')}`)
   lines.push(`作者：${displayField(input.authorName, '（未提供）')}`)
@@ -356,18 +359,55 @@ function findDirectiveObject(text: string): Record<string, unknown> | null {
     } catch {
       continue
     }
-    if (isPlainObject(parsed) && Object.prototype.hasOwnProperty.call(parsed, 'kind')) {
+    if (isPlainObject(parsed) && (Object.prototype.hasOwnProperty.call(parsed, 'kind') || Object.prototype.hasOwnProperty.call(parsed, 'categories'))) {
       return parsed
     }
   }
   return null
 }
 
+function parseSingleDirective(obj: Record<string, unknown>): SuggestionCandidateItem | undefined {
+  if (obj.kind === 'existing') {
+    const categoryName = typeof obj.category === 'string' ? normalizeCategoryName(obj.category) : ''
+    if (!categoryName) return undefined
+    return { kind: 'existing', categoryName }
+  }
+  if (obj.kind === 'new') {
+    const name = typeof obj.name === 'string' ? normalizeCategoryName(obj.name) : ''
+    if (!isValidNewCategoryName(name)) return undefined
+    return { kind: 'new', name }
+  }
+  return undefined
+}
+
+function candidateItemKey(item: SuggestionCandidateItem): string {
+  if (item.kind === 'existing') return `existing:${(item.categoryId ?? item.categoryName ?? '').toLowerCase()}`
+  return `new:${(item.name ?? '').toLowerCase()}`
+}
+
+function candidateFromItems(items: SuggestionCandidateItem[]): SuggestionCandidate {
+  const unique: SuggestionCandidateItem[] = []
+  const seen = new Set<string>()
+  for (const item of items) {
+    const key = candidateItemKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(item)
+    if (unique.length >= MAX_SUGGESTED_CATEGORIES) break
+  }
+  if (unique.length === 0) return { kind: 'none' }
+  if (unique.length === 1) return unique[0]!
+  return { kind: 'multiple', items: unique }
+}
+
 /**
- * Parse and normalize the model's raw text into a candidate. Invalid, empty,
- * unknown-kind or non-conforming output ⇒ `{ kind: 'none' }`. No input categories
- * are known here, so an `existing` answer keeps its normalized `categoryName`
- * only; `generateCategorySuggestion` resolves ids and collisions afterwards.
+ * Parse and normalize the model's raw text into a candidate. Accepts the
+ * multi-category contract `{"categories":[...]}` and the legacy single-answer
+ * forms (`existing` / `new` / `none`) for compatibility. Invalid, empty,
+ * unknown-kind or over-limit output ⇒ `{ kind: 'none' }`.
+ * No input categories are known here, so an `existing` answer keeps its
+ * normalized `categoryName` only; `generateCategorySuggestion` resolves ids
+ * and collisions afterwards.
  */
 export function parseSuggestionOutput(text: string): SuggestionCandidate {
   if (typeof text !== 'string' || text.trim() === '') return { kind: 'none' }
@@ -384,24 +424,28 @@ export function parseSuggestionOutput(text: string): SuggestionCandidate {
   }
   const obj = findDirectiveObject(text)
   if (!obj) return { kind: 'none' }
-  if (obj.kind === 'existing') {
-    const categoryName = typeof obj.category === 'string' ? normalizeCategoryName(obj.category) : ''
-    if (!categoryName) return { kind: 'none' }
-    return { kind: 'existing', categoryName }
+  if (Object.prototype.hasOwnProperty.call(obj, 'categories')) {
+    const raw = obj['categories']
+    if (!Array.isArray(raw)) return { kind: 'none' }
+    const items: SuggestionCandidateItem[] = []
+    for (const entry of raw) {
+      if (!isPlainObject(entry)) continue
+      const parsed = parseSingleDirective(entry)
+      if (parsed !== undefined) items.push(parsed)
+    }
+    // The cap applies to valid category entries; malformed noise is ignored
+    // rather than invalidating otherwise usable answers.
+    if (items.length > MAX_SUGGESTED_CATEGORIES) return { kind: 'none' }
+    return candidateFromItems(items)
   }
-  if (obj.kind === 'new') {
-    const name = typeof obj.name === 'string' ? normalizeCategoryName(obj.name) : ''
-    if (!isValidNewCategoryName(name)) return { kind: 'none' }
-    return { kind: 'new', name }
-  }
-  if (obj.kind === 'none') return { kind: 'none' }
-  return { kind: 'none' }
+  const single = parseSingleDirective(obj)
+  return single ?? { kind: 'none' }
 }
 
-function resolveCandidate(
+function resolveSingleCandidate(
   candidate: SuggestionCandidate,
   existingCategories: SuggestionCategoryRef[],
-): SuggestionCandidate {
+): SuggestionCandidate | undefined {
   const categories = Array.isArray(existingCategories) ? existingCategories : []
   if (candidate.kind === 'existing') {
     const match = findExistingCategory(categories, candidate.categoryName ?? '')
@@ -410,16 +454,47 @@ function resolveCandidate(
     // category proposal when the name is a valid classification phrase.
     const name = normalizeCategoryName(candidate.categoryName ?? '')
     if (isValidNewCategoryName(name)) return { kind: 'new', name }
-    return { kind: 'none' }
+    return undefined
   }
   if (candidate.kind === 'new') {
     const name = normalizeCategoryName(candidate.name ?? '')
-    if (!isValidNewCategoryName(name)) return { kind: 'none' }
+    if (!isValidNewCategoryName(name)) return undefined
     const match = findExistingCategory(categories, name)
     if (match) return { kind: 'existing', categoryId: match.id, categoryName: match.name }
     return { kind: 'new', name }
   }
-  return { kind: 'none' }
+  return undefined
+}
+
+function resolveCandidate(
+  candidate: SuggestionCandidate,
+  existingCategories: SuggestionCategoryRef[],
+): SuggestionCandidate {
+  const rawItems: SuggestionCandidate[] =
+    candidate.kind === 'multiple'
+      ? (Array.isArray(candidate.items) ? candidate.items.filter((item): item is SuggestionCandidateItem => item !== null && typeof item === 'object' && (item.kind === 'existing' || item.kind === 'new')) : [])
+      : [candidate]
+  const resolvedItems: SuggestionCandidateItem[] = []
+  const seenNames = new Set<string>()
+  for (const raw of rawItems) {
+    if (resolvedItems.length >= MAX_SUGGESTED_CATEGORIES) break
+    const resolved = resolveSingleCandidate(raw, existingCategories)
+    if (resolved === undefined) continue
+    const displayName = resolved.kind === 'existing' ? resolved.categoryName ?? '' : resolved.name ?? ''
+    const nameKey = displayName.trim().toLowerCase()
+    if (nameKey === '' || seenNames.has(nameKey)) continue
+    seenNames.add(nameKey)
+    resolvedItems.push(
+      resolved.kind === 'existing'
+        ? {
+            kind: 'existing',
+            ...(resolved.categoryId !== undefined ? { categoryId: resolved.categoryId } : {}),
+            ...(resolved.categoryName !== undefined ? { categoryName: resolved.categoryName } : {}),
+          }
+        : { kind: 'new', ...(resolved.name !== undefined ? { name: resolved.name } : {}) },
+    )
+  }
+  return candidateFromItems(resolvedItems)
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +663,7 @@ export async function generateCategorySuggestion(
 
   const parsed = parseSuggestionOutput(text)
   const resolved = resolveCandidate(parsed, input.existingCategories)
-  if (resolved.kind === 'existing' || resolved.kind === 'new') {
+  if (resolved.kind === 'existing' || resolved.kind === 'new' || resolved.kind === 'multiple') {
     return { ...base, status: 'ready', candidate: resolved }
   }
   return { ...base, status: 'none' }

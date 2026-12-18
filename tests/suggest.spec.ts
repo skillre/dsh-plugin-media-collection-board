@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_MAX_TRANSCRIPT_CHARS,
+  MAX_SUGGESTED_CATEGORIES,
   buildSuggestionRequest,
   generateCategorySuggestion,
   normalizeCategoryName,
@@ -258,9 +259,11 @@ describe('buildSuggestionRequest', () => {
       preferenceExamples: [],
     }))
     const system = request.system!
-    expect(system).toContain('{"kind":"existing"')
-    expect(system).toContain('{"kind":"new"')
-    expect(system).toContain('{"kind":"none"}')
+    expect(system).toContain('{"categories":[')
+    expect(system).toContain('"kind":"existing"')
+    expect(system).toContain('"kind":"new"')
+    expect(system).toContain('{"categories":[]}')
+    expect(system).toContain('最多 3 个分类')
     expect(system).toContain('不要输出置信度')
     expect(system).toContain('简短')
     expect(system).toContain('24')
@@ -692,5 +695,151 @@ describe('generateCategorySuggestion (caller cancellation)', () => {
     await expect(generateCategorySuggestion(llm, makeInput(), controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Multi-category suggestions
+// ---------------------------------------------------------------------------
+
+describe('parseSuggestionOutput (multi-category contract)', () => {
+  it('parses an ordered categories array into a multiple candidate', () => {
+    const raw = JSON.stringify({
+      categories: [
+        { kind: 'existing', category: '#商业观察' },
+        { kind: 'new', name: '  内容   方法 ' },
+      ],
+    })
+    expect(parseSuggestionOutput(raw)).toEqual({
+      kind: 'multiple',
+      items: [
+        { kind: 'existing', categoryName: '商业观察' },
+        { kind: 'new', name: '内容 方法' },
+      ],
+    })
+  })
+
+  it('collapses a one-item categories answer to the legacy single shape', () => {
+    expect(parseSuggestionOutput('{"categories":[{"kind":"new","name":"内容方法"}]}')).toEqual({
+      kind: 'new',
+      name: '内容方法',
+    })
+    expect(parseSuggestionOutput('{"categories":[]}')).toEqual({ kind: 'none' })
+  })
+
+  it('rejects answers above the multi-category cap and tolerates invalid entries in a valid list', () => {
+    const tooMany = JSON.stringify({
+      categories: Array.from({ length: MAX_SUGGESTED_CATEGORIES + 1 }, (_, index) => ({
+        kind: 'new',
+        name: `分类${index + 1}`,
+      })),
+    })
+    expect(parseSuggestionOutput(tooMany)).toEqual({ kind: 'none' })
+
+    const mixed = JSON.stringify({
+      categories: [
+        { kind: 'new', name: '内容方法' },
+        { kind: 'guess', name: '无效' },
+        { kind: 'existing' },
+        { kind: 'new', name: '#内容方法' },
+        null,
+      ],
+    })
+    expect(parseSuggestionOutput(mixed)).toEqual({ kind: 'new', name: '内容方法' })
+
+    const allInvalid = JSON.stringify({
+      categories: [{ kind: 'guess' }, { kind: 'new', name: '这是摘要。' }],
+    })
+    expect(parseSuggestionOutput(allInvalid)).toEqual({ kind: 'none' })
+  })
+
+  it('parses fenced and prose-wrapped multi-category answers', () => {
+    const raw = '好的：\n```json\n{"categories":[{"kind":"existing","category":"商业观察"},{"kind":"new","name":"AI 观察"}]}\n```'
+    expect(parseSuggestionOutput(raw)).toEqual({
+      kind: 'multiple',
+      items: [
+        { kind: 'existing', categoryName: '商业观察' },
+        { kind: 'new', name: 'AI 观察' },
+      ],
+    })
+  })
+})
+
+describe('generateCategorySuggestion (multi-category resolution)', () => {
+  it('resolves existing and new categories into one multiple candidate in order', async () => {
+    const { llm } = fakeLlm(
+      answer(
+        JSON.stringify({
+          categories: [
+            { kind: 'existing', category: '商业观察' },
+            { kind: 'new', name: '内容方法' },
+          ],
+        }),
+      ),
+    )
+    const result = await generateCategorySuggestion(llm, makeInput())
+    expect(result.status).toBe('ready')
+    expect(result.candidate).toEqual({
+      kind: 'multiple',
+      items: [
+        { kind: 'existing', categoryId: 'category-1', categoryName: '商业观察' },
+        { kind: 'new', name: '内容方法' },
+      ],
+    })
+  })
+
+  it('deduplicates collisions between new names and existing categories', async () => {
+    const { llm } = fakeLlm(
+      answer(
+        JSON.stringify({
+          categories: [
+            { kind: 'new', name: '#商业观察' },
+            { kind: 'existing', category: '商业 观察 '.replace(' ', '') },
+            { kind: 'new', name: '内容方法' },
+          ],
+        }),
+      ),
+    )
+    const result = await generateCategorySuggestion(llm, makeInput())
+    expect(result.status).toBe('ready')
+    expect(result.candidate).toEqual({
+      kind: 'multiple',
+      items: [
+        { kind: 'existing', categoryId: 'category-1', categoryName: '商业观察' },
+        { kind: 'new', name: '内容方法' },
+      ],
+    })
+  })
+
+  it('returns none when the categories list exceeds the cap or yields no valid category', async () => {
+    const tooMany = JSON.stringify({
+      categories: [
+        { kind: 'new', name: '主题甲' },
+        { kind: 'new', name: '主题乙' },
+        { kind: 'new', name: '主题丙' },
+        { kind: 'new', name: '主题丁' },
+      ],
+    })
+    const first = await generateCategorySuggestion(fakeLlm(answer(tooMany)).llm, makeInput())
+    expect(first.status).toBe('none')
+    expect(first.candidate).toBeUndefined()
+    const second = await generateCategorySuggestion(
+      fakeLlm(answer('{"categories":[{"kind":"new","name":"这是摘要。"}]}')).llm,
+      makeInput(),
+    )
+    expect(second.status).toBe('none')
+  })
+
+  it('keeps the legacy single-object contract working alongside the multi-category contract', async () => {
+    const legacy = await generateCategorySuggestion(
+      fakeLlm(answer('{"kind":"existing","category":"商业观察"}')).llm,
+      makeInput(),
+    )
+    expect(legacy.candidate).toEqual({ kind: 'existing', categoryId: 'category-1', categoryName: '商业观察' })
+    const single = await generateCategorySuggestion(
+      fakeLlm(answer('{"categories":[{"kind":"new","name":"内容方法"}]}')).llm,
+      makeInput(),
+    )
+    expect(single.candidate).toEqual({ kind: 'new', name: '内容方法' })
   })
 })

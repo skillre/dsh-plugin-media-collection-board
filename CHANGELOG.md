@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- **自动归类支持多分类**：归类模型契约升级为 `{"categories":[{"kind":"existing","category":"<已有分类>"},{"kind":"new","name":"<新分类>"}]}`，最多 3 个、按相关度排序；内容只涉及一个主题时仍只返回一个分类（宁少勿多），并明确禁止近义/重复/上下位包含分类。仍兼容旧版单对象输出（`{"kind":"existing"|"new"|"none"}`）与旧数据。
+- 新增 `SuggestionCandidate.kind = 'multiple'` 与 `items: SuggestionCandidateItem[]`；索引/解析阶段逐项规范化并去重（`new` 与已有分类同名时折叠为 `existing`），有效条目超过 3 个时整次判为无效，非法噪点条目跳过。
+- 自动归类与手动「采用」均可一次写入多个分类：按建议顺序解析每个 `existing`/`new`、去重、创建缺少的新分类，加入条目已有分类集合并保持 `categorySource='adopted'`；部分已删除的 `existing` 条目在其他分类仍可解析时跳过，全部不可解析才返回冲突。`AdoptSuggestionResponse` 新增 `createdCategories`，保留 `createdCategory`（首个新建分类）。
+- 分类改名/删除/合并会同步更新多分类候选中的 `categoryName` / `categoryId`，合并后自动去重并折叠单条；删除被引用分类会把建议标为 `stale`。类别任务结果与详情任务描述显示全部自动归类名称，客户端建议行显示「建议分类：A、B」并支持采用/忽略。
+
+### Verified
+
+- 新增 `tests/multi-category.spec.ts` 与 `tests/suggest.spec.ts` 多分类用例：旧单分类兼容、1–3 个上限、非法噪点跳过、同名折叠、自动采用多分类、手动采用多分类、缺失分类跳过/全缺失冲突、改名/删除/合并同步候选；`npm run check` 通过（26 个测试文件 / 649 项测试，含类型检查、构建、publint、npm pack dry-run）。
+
 ## 0.7.0
 
 ### Added

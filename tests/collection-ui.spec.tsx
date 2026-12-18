@@ -559,6 +559,20 @@ describe('suggestion + status wording', () => {
       text: '没有可自动归类的主题',
       canAdopt: false,
     })
+    expect(
+      suggestionView(
+        suggestion({
+          status: 'ready',
+          candidate: {
+            kind: 'multiple',
+            items: [
+              { kind: 'existing', categoryId: 't1', categoryName: '商业观察' },
+              { kind: 'new', name: '内容方法' },
+            ],
+          },
+        }),
+      ),
+    ).toMatchObject({ text: '建议分类：商业观察、内容方法', canAdopt: true, canDismiss: true })
     expect(suggestionView(suggestion({ status: 'stale' }))).toMatchObject({
       text: '内容变了，旧分类建议已过期',
       canRegenerate: true,
