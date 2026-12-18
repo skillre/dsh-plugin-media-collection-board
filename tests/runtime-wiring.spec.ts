@@ -99,10 +99,13 @@ describe('host runtime wiring with delayed DSH services', () => {
     expect(saved.ok).toBe(true)
     expect(stored.get('MEDIA_COLLECTION_BOARD_SILICONFLOW')).toBe('isolated-test-key')
     const health = (await callRoute(route, { action: 'refreshHealth', check: 'transcription' })).value?.health as {
-      transcription: Array<{ configured: boolean; credentialResolvable?: boolean }>
+      transcription: Array<{ id?: string; kind?: string; configured: boolean; credentialResolvable?: boolean }>
     }
-    expect(health.transcription[0]?.configured).toBe(true)
-    expect(health.transcription[0]?.credentialResolvable).toBe(true)
+    const silicon = health.transcription.find((item) => item.kind === 'siliconflow')
+    expect(silicon?.configured).toBe(true)
+    expect(silicon?.credentialResolvable).toBe(true)
+    const tencent = health.transcription.find((item) => item.kind === 'tencent-asr')
+    expect(tencent?.configured).toBe(false)
 
     const cleared = await callRoute(route, { action: 'clearCredential', ref: 'MEDIA_COLLECTION_BOARD_SILICONFLOW' })
     expect(cleared.ok).toBe(true)

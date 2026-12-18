@@ -858,6 +858,17 @@ export function DetailPanel(props: DetailPanelProps): React.ReactElement {
           {transcript.source === 'speech-transcription' ? (
             <p className="mcb-txwarning">由语音自动转写，可能存在错字。</p>
           ) : null}
+          {transcript.hotwordPlan !== undefined && transcript.hotwordPlan.count > 0 ? (
+            <p
+              className="mcb-hint-text"
+              data-testid="hotword-plan-summary"
+              title={transcript.hotwordPlan.terms.map((item) => `${item.term}(${item.weight})`).join('、')}
+            >
+              自动热词：本次已应用 {transcript.hotwordPlan.count} 个（
+              {transcript.hotwordPlan.generatedBy === 'rules+llm' ? '规则 + 模型自动生成' : '规则自动生成'}
+              ，无需手工配置）
+            </p>
+          ) : null}
           {typeof transcript.version === 'number' && transcript.version > 1 ? (
             <p className="mcb-hint-text">当前为第 {transcript.version} 版文字稿。</p>
           ) : null}

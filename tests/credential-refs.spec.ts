@@ -35,10 +35,14 @@ function legacyLibrary(): LibraryData {
 
 describe('credential reference names', () => {
   it('uses DSH-compatible POSIX names for defaults and generated providers', () => {
-    const provider = defaultSettings().transcription.providers[0]!
+    const defaults = defaultSettings().transcription.providers
+    const provider = defaults.find((item) => item.id === 'siliconflow')!
     expect(provider.credentialRef).toBe('MEDIA_COLLECTION_BOARD_SILICONFLOW')
     expect(CREDENTIAL_REF_NAME_PATTERN.test(provider.credentialRef)).toBe(true)
     expect(isManagedCredentialRef(provider.credentialRef)).toBe(true)
+    const tencent = defaults.find((item) => item.kind === 'tencent-asr')!
+    expect(tencent.credentialRef).toBe('MEDIA_COLLECTION_BOARD_TENCENT_ASR')
+    expect(CREDENTIAL_REF_NAME_PATTERN.test(tencent.credentialRef)).toBe(true)
 
     expect(credentialRefForId('custom-ab12')).toBe('MEDIA_COLLECTION_BOARD_CUSTOM_AB12')
     expect(credentialRefForId('custom-ab12')).toBe(credentialRefForId('custom-ab12'))

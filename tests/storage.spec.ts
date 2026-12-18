@@ -51,7 +51,7 @@ describe('sharded source storage', () => {
       schemaVersion: number
       revision: number
     }
-    expect(manifest.schemaVersion).toBe(4)
+    expect(manifest.schemaVersion).toBe(5)
     expect(manifest.revision).toBeGreaterThan(0)
     const files = walk(e.dataDir)
     const entryFiles = files.filter((item) => item.endsWith('/entry.json'))
@@ -126,7 +126,7 @@ describe('sharded source storage', () => {
     old.settings.conversationWorkspace = { root: '/tmp/root', boundAt: '2026-12-14T13:00:00.000Z' }
     await writeFile(join(dir, 'library.json'), JSON.stringify(old, null, 2), 'utf8')
     const store = await LibraryStore.open({ dataDir: dir, now: () => '2026-12-15T00:00:00.000Z' })
-    expect(store.snapshot().schemaVersion).toBe(4)
+    expect(store.snapshot().schemaVersion).toBe(5)
     expect(store.snapshot().settings.conversationWorkspace?.root).toBe('/tmp/root')
     expect(existsSync(join(dir, 'manifest.json'))).toBe(true)
     expect(existsSync(join(dir, 'library.json'))).toBe(false)
@@ -144,7 +144,7 @@ describe('sharded source storage', () => {
     await writeFile(join(dir, 'library.json'), JSON.stringify({ ...emptyLibrary('2026-12-14T13:00:00.000Z'), schemaVersion: 2 }), 'utf8')
     const store = LibraryStore.openSync({ dataDir: dir, durable: false })
     expect(store.storageState).toBe('migrating')
-    expect(store.snapshot().schemaVersion).toBe(4)
+    expect(store.snapshot().schemaVersion).toBe(5)
     await store.ready()
     expect(store.storageState).toBe('ready')
     expect(existsSync(join(dir, 'manifest.json'))).toBe(true)
@@ -234,12 +234,12 @@ describe('sharded source storage', () => {
     const reopened = await LibraryStore.open({ dataDir: e.dataDir, durable: false })
     try {
       const snapshot = reopened.snapshot()
-      expect(snapshot.schemaVersion).toBe(4)
+      expect(snapshot.schemaVersion).toBe(5)
       const entry = snapshot.entries.find((item) => item.id === entryId)!
       expect(entry.categoryIds).toEqual([category.id])
       expect((entry as unknown as Record<string, unknown>).categoryId).toBeUndefined()
       const manifest = JSON.parse(readFileSync(manifestAbs, 'utf8')) as { schemaVersion: number }
-      expect(manifest.schemaVersion).toBe(4)
+      expect(manifest.schemaVersion).toBe(5)
       const rewritten = JSON.parse(readFileSync(entryAbs, 'utf8')) as Record<string, unknown>
       expect(rewritten.categoryIds).toEqual([category.id])
       expect(rewritten.categoryId).toBeUndefined()

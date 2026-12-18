@@ -100,7 +100,7 @@ describe('v1 → v2 migration', () => {
     const store = await LibraryStore.open({ dataDir: dir, now: () => FIXED })
     try {
       const data = store.snapshot()
-      expect(data.schemaVersion).toBe(4)
+      expect(data.schemaVersion).toBe(5)
       expect(data.migrationReport).toBeTruthy()
       const report = data.migrationReport!
       expect(report.categoriesMigrated).toBe(2)
@@ -144,7 +144,7 @@ describe('v1 → v2 migration', () => {
       expect(data.settings.autoTag).toBe(true)
 
       const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as { schemaVersion: number }
-      expect(manifest.schemaVersion).toBe(4)
+      expect(manifest.schemaVersion).toBe(5)
       expect(existsSync(join(dir, 'library.json'))).toBe(false)
       const categories = JSON.parse(await readFile(join(dir, 'catalogs', 'categories.json'), 'utf8')) as {
         categories: { name: string }[]

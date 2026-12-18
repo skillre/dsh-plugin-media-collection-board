@@ -23,6 +23,7 @@ import {
   migrateLegacyCredentialRef,
 } from './types.js'
 import type {
+  AsrVocabularyTerm,
   CommentSnapshot,
   ConversationDirectoryRecord,
   ConversationLink,
@@ -67,6 +68,8 @@ export interface LibraryData {
   conversationPreparations: ConversationPreparation[]
   settings: Settings
   maintenance: MaintenanceState
+  /** Per-profile automatic ASR hotword vocabulary memory. Never user-edited. */
+  asrVocabulary: AsrVocabularyTerm[]
   /** Last explicitly recorded idempotent import request keys. */
   completedImports: {
     requestId: string
@@ -102,6 +105,16 @@ export function defaultSettings(): Settings {
     transcription: {
       providers: [
         {
+          id: 'tencent-cloud-asr',
+          kind: 'tencent-asr',
+          label: '腾讯云录音文件识别',
+          enabled: true,
+          baseUrl: 'https://asr.tencentcloudapi.com',
+          model: '16k_zh',
+          credentialRef: credentialRefForId('tencent-asr'),
+          timeoutMs: 600000,
+        },
+        {
           id: 'siliconflow',
           kind: 'siliconflow',
           label: '硅基流动 SenseVoice',
@@ -134,6 +147,7 @@ export function emptyLibrary(now: string = new Date().toISOString()): LibraryDat
     conversationPreparations: [],
     settings: defaultSettings(),
     maintenance: { leftoverCount: 0 },
+    asrVocabulary: [],
     completedImports: [],
     warnings: [],
   }
@@ -569,6 +583,24 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
   const transcription = isRecord(settings.transcription) ? settings.transcription : {}
   const suggestionModel = isRecord(settings.suggestionModel) ? settings.suggestionModel : {}
   const collection = isRecord(settings.collection) ? settings.collection : {}
+  const migratingFromBeforeV5 =
+    typeof parsed.schemaVersion === 'number' && parsed.schemaVersion < LIBRARY_SCHEMA_VERSION
+  const providerList = Array.isArray(transcription.providers)
+    ? (transcription.providers as Settings['transcription']['providers'])
+    : base.settings.transcription.providers
+  const providers: Settings['transcription']['providers'] = providerList.map((provider) => provider)
+  if (migratingFromBeforeV5 && !providers.some((provider) => provider.kind === 'tencent-asr')) {
+    providers.unshift({
+      id: 'tencent-cloud-asr',
+      kind: 'tencent-asr',
+      label: '腾讯云录音文件识别',
+      enabled: true,
+      baseUrl: 'https://asr.tencentcloudapi.com',
+      model: '16k_zh',
+      credentialRef: credentialRefForId('tencent-asr'),
+      timeoutMs: 600000,
+    })
+  }
   const entries = asArray<Entry & { categoryId?: unknown }>(migrated.entries).map((rawEntry) => {
     const legacyId = typeof rawEntry.categoryId === 'string' ? rawEntry.categoryId : undefined
     const ids = Array.isArray(rawEntry.categoryIds)
@@ -626,6 +658,7 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
     maintenance: isRecord(migrated.maintenance)
       ? ({ leftoverCount: 0, ...(migrated.maintenance as object) } as MaintenanceState)
       : { leftoverCount: 0 },
+    asrVocabulary: normalizeVocabulary(asArray<unknown>(migrated.asrVocabulary)),
     settings: {
       autoSuggest: typeof settings.autoSuggest === 'boolean' ? settings.autoSuggest : base.settings.autoSuggest,
       autoTag: typeof settings.autoTag === 'boolean' ? settings.autoTag : base.settings.autoTag,
@@ -635,16 +668,56 @@ export function normalizeLoaded(parsed: unknown, now: string = new Date().toISOS
         suggestionModel.mode === 'custom' || suggestionModel.mode === 'follow-default'
           ? (suggestionModel as unknown as Settings['suggestionModel'])
           : base.settings.suggestionModel,
-      transcription: {
-        providers: Array.isArray(transcription.providers)
-          ? (transcription.providers as Settings['transcription']['providers'])
-          : base.settings.transcription.providers,
-      },
+      transcription: { providers },
       collection: collection as Settings['collection'],
       tempMedia: { autoCleanup: true },
       ...(conversationWorkspace !== undefined ? { conversationWorkspace } : {}),
     },
   }
+}
+
+function normalizeVocabulary(raw: unknown[]): AsrVocabularyTerm[] {
+  const out: AsrVocabularyTerm[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    if (typeof item.term !== 'string' || typeof item.normalized !== 'string') continue
+    const term = item.term.trim()
+    const normalized = item.normalized.trim()
+    if (term === '' || normalized === '' || seen.has(normalized)) continue
+    const sources = Array.isArray(item.sources)
+      ? item.sources.filter(
+          (source): source is AsrVocabularyTerm['sources'][number] =>
+            source === 'title' ||
+            source === 'hashtag' ||
+            source === 'author' ||
+            source === 'note' ||
+            source === 'creator' ||
+            source === 'library' ||
+            source === 'llm',
+        )
+      : []
+    if (sources.length === 0) continue
+    seen.add(normalized)
+    const now = typeof item.firstSeenAt === 'string' ? item.firstSeenAt : new Date().toISOString()
+    const termEntry: AsrVocabularyTerm = {
+      term,
+      normalized,
+      sources: [...new Set(sources)],
+      seenCount: typeof item.seenCount === 'number' && Number.isFinite(item.seenCount) ? Math.max(1, Math.floor(item.seenCount)) : 1,
+      injected: typeof item.injected === 'number' && Number.isFinite(item.injected) ? Math.max(0, Math.floor(item.injected)) : 0,
+      hits: typeof item.hits === 'number' && Number.isFinite(item.hits) ? Math.max(0, Math.floor(item.hits)) : 0,
+      firstSeenAt: now,
+      lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : now,
+    }
+    if (Array.isArray(item.creatorIds)) {
+      const creatorIds = item.creatorIds.filter((id): id is string => typeof id === 'string' && id !== '').slice(0, 8)
+      if (creatorIds.length > 0) termEntry.creatorIds = [...new Set(creatorIds)]
+    }
+    if (typeof item.lastInjectedAt === 'string') termEntry.lastInjectedAt = item.lastInjectedAt
+    out.push(termEntry)
+  }
+  return out.slice(0, 3000)
 }
 
 /** Convenience: parse an entry's canonical comment snapshot list safely. */

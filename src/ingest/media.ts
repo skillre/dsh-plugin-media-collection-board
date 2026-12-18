@@ -420,6 +420,155 @@ export async function splitAudio(
 }
 
 // ---------------------------------------------------------------------------
+// Tencent Cloud ASR audio preparation
+// ---------------------------------------------------------------------------
+
+/** Inline audio upload limit for Tencent `CreateRecTask` (`SourceType=1`). */
+export const TENCENT_AUDIO_HARD_LIMIT_BYTES = 5 * 1024 * 1024
+/** Keep a safety margin below the 5 MB inline upload hard limit. */
+export const TENCENT_AUDIO_SAFE_BYTES = Math.floor(4.8 * 1024 * 1024)
+export const TENCENT_AUDIO_SEGMENT_SECONDS = 300
+
+export interface TencentAudioOptions extends ProcessOptions {
+  /** Target segment length in seconds (default 300). */
+  segmentSeconds?: number
+}
+
+/**
+ * Prepare audio for Tencent Cloud recording-file recognition:
+ * re-encode to mono 16 kHz / 48 kbps mp3, then split into ~300 s chunks that
+ * stay far below the 5 MB inline base64 upload limit. If any chunk somehow
+ * exceeds the safe size, re-split with shorter chunks.
+ */
+export async function prepareTencentAudio(
+  audioPath: string,
+  outDir: string,
+  options: TencentAudioOptions = {},
+): Promise<string[]> {
+  await ensureDirOrThrow(outDir)
+  const encodedPath = join(outDir, 'audio-16k.mp3')
+  const encodeArgs = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    audioPath,
+    '-vn',
+    '-ac',
+    '1',
+    '-ar',
+    '16000',
+    '-c:a',
+    'libmp3lame',
+    '-b:a',
+    '48k',
+    encodedPath,
+  ]
+  const encoded = await runProcess('ffmpeg', encodeArgs, {
+    ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    timeoutMs: options.timeoutMs ?? DEFAULT_PROCESS_TIMEOUT_MS,
+  })
+  if (encoded.error !== undefined || encoded.timedOut || encoded.aborted || encoded.code !== 0) {
+    throw processFailure(encoded, '为腾讯云转码音频')
+  }
+
+  const attempts: number[] = []
+  const initial =
+    typeof options.segmentSeconds === 'number' && Number.isFinite(options.segmentSeconds) && options.segmentSeconds > 0
+      ? Math.floor(options.segmentSeconds)
+      : TENCENT_AUDIO_SEGMENT_SECONDS
+  attempts.push(initial)
+  if (initial >= 300) attempts.push(180)
+  if (initial >= 180) attempts.push(120)
+  attempts.push(60)
+
+  let lastTooLarge: number | undefined
+  for (const seconds of attempts) {
+    // Remove any prior attempt's segments before re-splitting.
+    let existing: string[] = []
+    try {
+      existing = await readdir(outDir)
+    } catch {
+      existing = []
+    }
+    for (const name of existing) {
+      if (name.startsWith('tencent_') && name.endsWith('.mp3')) {
+        await rm(join(outDir, name), { force: true })
+      }
+    }
+    const pattern = join(outDir, 'tencent_%03d.mp3')
+    const splitArgs = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      encodedPath,
+      '-f',
+      'segment',
+      '-segment_time',
+      String(seconds),
+      '-reset_timestamps',
+      '1',
+      '-c',
+      'copy',
+      pattern,
+    ]
+    const split = await runProcess('ffmpeg', splitArgs, {
+      ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      timeoutMs: options.timeoutMs ?? DEFAULT_PROCESS_TIMEOUT_MS,
+    })
+    if (split.error !== undefined || split.timedOut || split.aborted || split.code !== 0) {
+      throw processFailure(split, '切分腾讯云音频')
+    }
+    let names: string[]
+    try {
+      names = (await readdir(outDir))
+        .filter((name) => name.startsWith('tencent_') && name.endsWith('.mp3'))
+        .sort()
+    } catch (error) {
+      throw new IngestError('读取腾讯云音频分段失败，请稍后重试。', {
+        category: 'internal',
+        retryable: true,
+        hint: '请稍后重试转写。',
+        nextAction: 'retry',
+        technical: safeTechnical(error),
+      })
+    }
+    if (names.length === 0) {
+      throw new IngestError('腾讯云音频切分完成，但没有找到片段文件，请稍后重试。', {
+        category: 'internal',
+        retryable: true,
+        hint: '请稍后重试转写。',
+        nextAction: 'retry',
+      })
+    }
+    let tooLarge: number | undefined
+    for (const name of names) {
+      const info = await stat(join(outDir, name))
+      if (info.size >= TENCENT_AUDIO_SAFE_BYTES) {
+        tooLarge = info.size
+        break
+      }
+    }
+    if (tooLarge === undefined) {
+      return names.map((name) => join(outDir, name))
+    }
+    lastTooLarge = tooLarge
+  }
+  throw new IngestError('腾讯云音频分段仍然超过 5MB 上限，文字稿尚未生成。', {
+    category: 'invalid-request',
+    retryable: false,
+    hint: '该音频码率异常，请重试导入；若反复出现请反馈问题。',
+    nextAction: 'retry',
+    technical: lastTooLarge !== undefined ? `largest segment ${lastTooLarge} bytes` : undefined,
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Download
 // ---------------------------------------------------------------------------
 

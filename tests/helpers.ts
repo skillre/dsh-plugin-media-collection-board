@@ -54,6 +54,12 @@ export function makeFakeMedia(): MediaOps {
       return { path: audioPath }
     },
     splitAudio: async (audioPath: string) => [audioPath],
+    prepareTencentAudio: async (_audioPath: string, outDir: string) => {
+      await mkdir(outDir, { recursive: true })
+      const out = join(outDir, 'tencent_000.mp3')
+      await writeFile(out, 'fake-audio-bytes')
+      return [out]
+    },
     directoryStats: async (dir: string) => {
       let files = 0
       let bytes = 0

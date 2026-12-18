@@ -372,6 +372,9 @@ export function createStoragePlan(
   if (force || !same(settingsBlob(before), settingsBlob(after))) {
     writes.push({ path: 'settings.json', content: json(settingsBlob(after)) })
   }
+  if (force || !same(before.asrVocabulary, after.asrVocabulary)) {
+    writes.push({ path: 'catalogs/asr-vocabulary.json', content: json({ terms: after.asrVocabulary }) })
+  }
 
   // Tasks -------------------------------------------------------------------
   const oldTasks = before === null ? new Map<string, TaskRecord>() : new Map(before.tasks.map((task) => [task.id, task]))
@@ -851,6 +854,7 @@ export function readShardedSync(dataDir: string, now: string): ReadShardedResult
     preparations?: unknown
   } | undefined
   const importsShard = readJsonShard(join(dataDir, 'catalogs', 'imports.json'), ctx) as { completedImports?: unknown } | undefined
+  const vocabularyShard = readJsonShard(join(dataDir, 'catalogs', 'asr-vocabulary.json'), ctx) as { terms?: unknown } | undefined
   const metaShard = readJsonShard(join(dataDir, 'catalogs', 'meta.json'), ctx) as
     | { createdAt?: unknown; warnings?: unknown; migrationReport?: unknown }
     | undefined
@@ -873,7 +877,9 @@ export function readShardedSync(dataDir: string, now: string): ReadShardedResult
 
   const createdAt = typeof metaShard?.createdAt === 'string' ? metaShard.createdAt : manifest.updatedAt
   const raw = {
-    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    // Keep the manifest's on-disk schema version so the store can tell which
+    // migrations still apply before normalizeLoaded upgrades the snapshot.
+    schemaVersion: manifest.schemaVersion,
     revision: manifest.revision,
     createdAt,
     updatedAt: manifest.updatedAt,
@@ -890,6 +896,7 @@ export function readShardedSync(dataDir: string, now: string): ReadShardedResult
       ? settingsShard!.maintenance
       : { leftoverCount: 0 },
     completedImports: Array.isArray(importsShard?.completedImports) ? importsShard!.completedImports : [],
+    asrVocabulary: Array.isArray(vocabularyShard?.terms) ? vocabularyShard!.terms : [],
     warnings: [
       ...(Array.isArray(metaShard?.warnings) ? (metaShard!.warnings as string[]) : []),
       ...ctx.warnings,

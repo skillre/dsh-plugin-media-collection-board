@@ -8,6 +8,7 @@
 import type { TranscriptionProviderConfig } from '../types.js'
 import { IngestError, classifyHttpStatus, toIngestError } from './errors.js'
 import { isAbortLike, withTimeout } from './http.js'
+import { parseTencentCredential, transcribeTencent, type TencentHotword } from './tencent.js'
 
 export const DEFAULT_TRANSCRIPTION_TIMEOUT_MS = 120_000
 
@@ -19,11 +20,19 @@ export interface TranscriptionAudio {
 
 export interface TranscriptionRequest {
   provider: TranscriptionProviderConfig
+  /**
+   * Provider secret value: an API key for OpenAI-compatible providers, or the
+   * JSON `{secretId,secretKey}` bundle for Tencent Cloud.
+   */
   apiKey: string
   audio: TranscriptionAudio
   signal?: AbortSignal
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  /** Automatic hotwords (currently used by the Tencent Cloud adapter). */
+  hotwords?: TencentHotword[]
+  sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>
+  nowImpl?: () => number
 }
 
 export interface TranscriptionResult {
@@ -31,6 +40,8 @@ export interface TranscriptionResult {
   providerId: string
   providerLabel: string
   model: string
+  /** Provider-reported audio duration in seconds, when available. */
+  audioSeconds?: number
 }
 
 /** Build the multipart body shared by the supported provider kinds. */
@@ -85,6 +96,28 @@ export async function transcribeAudio(req: TranscriptionRequest): Promise<Transc
   const { provider, audio } = req
   const label = safeLabel(provider)
   const apiKey = typeof req.apiKey === 'string' ? req.apiKey.trim() : ''
+  if (provider.kind === 'tencent-asr') {
+    const credential = parseTencentCredential(apiKey)
+    if (credential === undefined) {
+      throw new IngestError('腾讯云录音文件识别还没有配置好密钥。', {
+        category: 'auth-required',
+        retryable: false,
+        hint: '前往「设置 → 采集与转写」填写腾讯云 SecretId 与 SecretKey 后重试。',
+        nextAction: 'settings-transcription',
+      })
+    }
+    return await transcribeTencent({
+      provider,
+      credential,
+      audio,
+      ...(req.hotwords !== undefined ? { hotwords: req.hotwords } : {}),
+      ...(req.signal !== undefined ? { signal: req.signal } : {}),
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      ...(req.fetchImpl !== undefined ? { fetchImpl: req.fetchImpl } : {}),
+      ...(req.sleepImpl !== undefined ? { sleepImpl: req.sleepImpl } : {}),
+      ...(req.nowImpl !== undefined ? { nowImpl: req.nowImpl } : {}),
+    })
+  }
   if (apiKey.length === 0) throw authMissingError(label)
 
   const endpoint = provider.baseUrl?.trim() ?? ''

@@ -11,7 +11,7 @@ export const PLUGIN_ID = 'skillre-media-collection-board'
 export const PANEL_ID = 'media-collection-board'
 export const ENDPOINT = 'media-collection'
 export const ROUTE_PATH = `/api/${ENDPOINT}`
-export const LIBRARY_SCHEMA_VERSION = 4
+export const LIBRARY_SCHEMA_VERSION = 5
 /** Every credential reference this plugin owns starts with this valid POSIX prefix. */
 export const CREDENTIAL_PREFIX = 'MEDIA_COLLECTION_BOARD_'
 /** Pre-fix prefix. The ':' can never be part of a DSH CredentialRef. */
@@ -205,6 +205,24 @@ export interface TranscriptParagraph {
 
 export type TranscriptSource = 'platform-subtitle' | 'speech-transcription'
 
+/** Where an automatically generated hotword came from. */
+export type HotwordSource = 'metadata' | 'creator' | 'library' | 'llm'
+
+export interface HotwordPlanTerm {
+  term: string
+  weight: number
+  source: HotwordSource
+}
+
+/** Read-only record of the automatic hotwords sent to the ASR provider. */
+export interface TranscriptHotwordSnapshot {
+  engine: string
+  count: number
+  terms: HotwordPlanTerm[]
+  generatedBy: 'rules' | 'rules+llm'
+  createdAt: string
+}
+
 export interface TranscriptView {
   id: string
   text: string
@@ -212,10 +230,17 @@ export interface TranscriptView {
   source: TranscriptSource
   providerLabel: string
   model?: string
+  /** Provider id and kind that produced this transcript (optional for legacy rows). */
+  providerId?: string
+  providerKind?: string
   createdAt: string
   version: number
   state: TranscriptState
   error?: Failure
+  /** Audio seconds billed/processed by the provider, used only for free-quota estimates. */
+  audioSeconds?: number
+  /** Present on Tencent transcripts: read-only snapshot of automatic hotwords used. */
+  hotwordPlan?: TranscriptHotwordSnapshot
 }
 
 export type CommentSortBasis = 'likes' | 'platform-hot' | 'unknown'
@@ -509,9 +534,21 @@ export interface ConversationLink {
 // Settings and health
 // ---------------------------------------------------------------------------
 
+export type TranscriptionProviderKind = 'siliconflow' | 'openai-compatible' | 'tencent-asr'
+
+/**
+ * Tencent Cloud recording-file recognition engines that belong to the
+ * general (free-quota eligible) billing category. Big-model engines such as
+ * 16k_zh_en / 16k_zh_en_2.0 are intentionally excluded: they have no free quota.
+ */
+export const TENCENT_TRANSCRIPTION_ENGINES = ['16k_zh', '16k_zh-PY'] as const
+export type TencentTranscriptionEngine = (typeof TENCENT_TRANSCRIPTION_ENGINES)[number]
+/** Tencent Cloud's monthly free allowance for general recording-file ASR. */
+export const TENCENT_FREE_MONTHLY_SECONDS = 10 * 60 * 60
+
 export interface TranscriptionProviderConfig {
   id: string
-  kind: 'siliconflow' | 'openai-compatible'
+  kind: TranscriptionProviderKind
   label: string
   enabled: boolean
   baseUrl: string
@@ -520,6 +557,21 @@ export interface TranscriptionProviderConfig {
   /** Name of a DSH credential reference; never the secret value. */
   credentialRef: string
   timeoutMs?: number
+}
+
+/** One entry in the per-profile automatic ASR vocabulary memory. */
+export interface AsrVocabularyTerm {
+  term: string
+  normalized: string
+  sources: Array<'title' | 'hashtag' | 'author' | 'note' | 'creator' | 'library' | 'llm'>
+  seenCount: number
+  /** Most recent creators whose trusted text contained this term (max 8). */
+  creatorIds?: string[]
+  injected: number
+  hits: number
+  firstSeenAt: string
+  lastSeenAt: string
+  lastInjectedAt?: string
 }
 
 export interface ExternalCollectionConfig {
@@ -602,6 +654,8 @@ export interface ProviderStatus {
   credentialRef?: string
   credentialResolvable?: boolean
   lastCheckedAt?: string
+  /** Local monthly estimate for Tencent's free recording-file allowance. */
+  freeQuotaEstimate?: { month: string; seconds: number; freeSeconds: number }
 }
 
 export interface HealthCheckItem {

@@ -15,6 +15,8 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import {
   CREDENTIAL_PREFIX,
+  TENCENT_FREE_MONTHLY_SECONDS,
+  TENCENT_TRANSCRIPTION_ENGINES,
   credentialRefForId,
   isManagedCredentialRef,
   type AdoptSuggestionRequest,
@@ -117,10 +119,23 @@ import {
   downloadMedia,
   ensureWritableDirectory,
   extractAudio,
+  prepareTencentAudio,
   removePath,
   splitAudio,
 } from './ingest/media.js'
 import { transcribeAudio } from './ingest/transcribe.js'
+import { parseTencentCredential, probeTencentCredential } from './ingest/tencent.js'
+import {
+  buildHotwordPlan,
+  extractTrustedTerms,
+  generateHotwordExpansions,
+  mergeTrustedTermsIntoVocabulary,
+  recordHotwordOutcomes,
+  toHotwordSnapshot,
+  type CreatorHistoryContext,
+  type ExtractedTrustedTerm,
+  type HotwordPlanDraft,
+} from './hotwords.js'
 import { generateCategorySuggestion, type SuggestionLlm } from './suggest.js'
 import { extractHashtags, normalizeTagDisplayName, tagKey } from './tags.js'
 import { generateContentTags } from './tagging.js'
@@ -144,6 +159,7 @@ export interface MediaOps {
   downloadMedia: typeof downloadMedia
   extractAudio: typeof extractAudio
   splitAudio: typeof splitAudio
+  prepareTencentAudio: typeof prepareTencentAudio
   directoryStats: typeof directoryStats
   ensureWritableDirectory: typeof ensureWritableDirectory
   removePath: typeof removePath
@@ -304,6 +320,68 @@ function transcriptStateForFailure(failure: Failure): 'failed' | 'unavailable' {
   return failure.category === 'unsupported' ? 'unavailable' : 'failed'
 }
 
+function monthKeyOf(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** Raw hashtag tokens from caption-origin tag bindings (never AI tags). */
+function captionTagsOf(entry: Entry, tags: readonly Tag[]): string[] {
+  const names = new Map(tags.map((tag) => [tag.id, tag.name]))
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const binding of entry.tags ?? []) {
+    for (const origin of binding.origins) {
+      if (origin.kind !== 'caption') continue
+      const raw = typeof origin.rawText === 'string' && origin.rawText.trim() !== '' ? origin.rawText.trim() : names.get(binding.tagId)
+      if (raw === undefined || raw.trim() === '') continue
+      const value = raw.trim()
+      if (seen.has(value)) continue
+      seen.add(value)
+      out.push(value)
+    }
+  }
+  return out
+}
+
+function trustedContextOf(entry: Entry, tags: readonly Tag[]): {
+  title?: string
+  authorName?: string
+  note?: string
+  creatorId?: string
+  captionTags: string[]
+} {
+  const title = typeof entry.title === 'string' ? entry.title : undefined
+  const authorName = typeof entry.authorName === 'string' ? entry.authorName : undefined
+  const note = typeof entry.note === 'string' && entry.note.trim() !== '' ? entry.note : undefined
+  const captionTags = captionTagsOf(entry, tags)
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(authorName !== undefined ? { authorName } : {}),
+    ...(note !== undefined ? { note } : {}),
+    ...(entry.creatorId !== undefined ? { creatorId: entry.creatorId } : {}),
+    captionTags,
+  }
+}
+
+function creatorHistoryOf(data: LibraryData, entry: Entry): CreatorHistoryContext[] {
+  if (entry.creatorId === undefined || entry.creatorId === '') return []
+  return data.entries
+    .filter((other) => other.id !== entry.id && other.creatorId === entry.creatorId)
+    .sort((a, b) => b.collectedAt.localeCompare(a.collectedAt))
+    .slice(0, 50)
+    .map((other) => {
+      const title = typeof other.title === 'string' && other.title.trim() !== '' ? other.title : undefined
+      const note = typeof other.note === 'string' && other.note.trim() !== '' ? other.note : undefined
+      return {
+        ...(title !== undefined ? { title } : {}),
+        ...(note !== undefined ? { note } : {}),
+        captionTags: captionTagsOf(other, data.tags),
+      }
+    })
+}
+
 const IMPORT_STEP_LABELS: Record<TaskStepKey, string> = {
   'fetch-info': '读取视频信息',
   media: '获取临时媒体',
@@ -387,6 +465,7 @@ export class CollectionService {
       downloadMedia,
       extractAudio,
       splitAudio,
+      prepareTencentAudio,
       directoryStats,
       ensureWritableDirectory,
       removePath,
@@ -1071,8 +1150,81 @@ export class CollectionService {
           updatedAt: this.now(),
         }
       }
+      if (transcript.source === 'speech-transcription') {
+        try {
+          const now = this.now()
+          const creatorId = entry.creatorId
+          const trusted = extractTrustedTerms(trustedContextOf(entry, draft.tags))
+          let vocabulary = mergeTrustedTermsIntoVocabulary(draft.asrVocabulary, trusted, {
+            now,
+            ...(creatorId !== undefined ? { creatorId } : {}),
+          })
+          if (transcript.hotwordPlan !== undefined && transcript.hotwordPlan.terms.length > 0) {
+            vocabulary = recordHotwordOutcomes(vocabulary, transcript.hotwordPlan.terms, transcript.text, {
+              now,
+              ...(creatorId !== undefined ? { creatorId } : {}),
+            })
+          }
+          draft.asrVocabulary = vocabulary
+        } catch {
+          // Automatic vocabulary learning is best-effort and must never block
+          // persisting the transcript.
+        }
+      }
       entry.updatedAt = this.now()
     })
+  }
+
+  /** Local estimate of Tencent Cloud audio processed this calendar month. */
+  private tencentMonthlyEstimatedSeconds(data: LibraryData, nowIso: string = this.now()): number {
+    const month = monthKeyOf(nowIso)
+    let seconds = 0
+    for (const entry of data.entries) {
+      const transcript = entry.transcript
+      if (transcript === undefined || transcript.state !== 'ready') continue
+      if (transcript.providerKind !== 'tencent-asr') continue
+      if (monthKeyOf(transcript.createdAt) !== month) continue
+      if (typeof transcript.audioSeconds === 'number' && Number.isFinite(transcript.audioSeconds) && transcript.audioSeconds > 0) {
+        seconds += transcript.audioSeconds
+      }
+    }
+    return seconds
+  }
+
+  /** Rules + vocabulary + optional one-shot LLM expansion; never throws. */
+  private async generateAutoHotwordPlan(
+    entry: Entry,
+    data: LibraryData,
+    signal: AbortSignal,
+  ): Promise<{ plan: HotwordPlanDraft; trusted: ExtractedTrustedTerm[] }> {
+    const trusted = trustedContextOf(entry, data.tags)
+    const creatorHistory = creatorHistoryOf(data, entry)
+    const baseInput = { trusted, creatorHistory, vocabulary: data.asrVocabulary }
+    const rulesOnly = buildHotwordPlan({ ...baseInput, llmTerms: [] })
+    const model = this.resolveSuggestionModel()
+    if (this.runtime.llm === undefined || model === undefined) return rulesOnly
+    if (typeof entry.title !== 'string' || entry.title.trim() === '') return rulesOnly
+    try {
+      const llmSignal = AbortSignal.any([signal, AbortSignal.timeout(15000)])
+      const creatorTitles = creatorHistory
+        .map((item) => item.title)
+        .filter((title): title is string => typeof title === 'string' && title.trim() !== '')
+      const llmTerms = await generateHotwordExpansions(
+        this.runtime.llm,
+        model,
+        {
+          title: entry.title,
+          ...(typeof entry.authorName === 'string' ? { authorName: entry.authorName } : {}),
+          deterministicTerms: rulesOnly.trusted.map((item) => item.term),
+          creatorTitles,
+        },
+        llmSignal,
+      )
+      if (llmTerms.length === 0) return rulesOnly
+      return buildHotwordPlan({ ...baseInput, llmTerms })
+    } catch {
+      return rulesOnly
+    }
   }
 
   async applyTranscriptFailure(entryId: string, failure: Failure, providerLabel = '语音转写'): Promise<void> {
@@ -2508,8 +2660,15 @@ export class CollectionService {
           const id = String(raw.id ?? '').trim()
           if (id === '' || seen.has(id)) throw new ServiceError('invalid-request', '转写服务 id 不能为空或重复。')
           seen.add(id)
-          const kind = raw.kind === 'openai-compatible' ? 'openai-compatible' : 'siliconflow'
-          const baseUrl = String(raw.baseUrl ?? '').trim()
+          const kind =
+            raw.kind === 'openai-compatible'
+              ? 'openai-compatible'
+              : raw.kind === 'tencent-asr'
+                ? 'tencent-asr'
+                : 'siliconflow'
+          const isTencent = kind === 'tencent-asr'
+          const rawBaseUrl = String(raw.baseUrl ?? '').trim()
+          const baseUrl = isTencent ? rawBaseUrl || 'https://asr.tencentcloudapi.com' : rawBaseUrl
           if (baseUrl !== '') {
             let url: URL
             try {
@@ -2521,6 +2680,13 @@ export class CollectionService {
               throw new ServiceError('invalid-request', '转写服务地址必须是 http(s) URL。')
             }
           }
+          const model = String(raw.model ?? '').trim() || (isTencent ? '16k_zh' : '')
+          if (isTencent && !(TENCENT_TRANSCRIPTION_ENGINES as readonly string[]).includes(model)) {
+            throw new ServiceError(
+              'invalid-request',
+              `腾讯云录音文件识别只支持有免费额度的通用引擎：${TENCENT_TRANSCRIPTION_ENGINES.join(' / ')}。`,
+            )
+          }
           const credentialRef = managedCredentialRef(
             String(raw.credentialRef ?? '').trim() || credentialRefForId(id),
             `转写服务「${raw.label ?? id}」的凭据引用名`,
@@ -2531,8 +2697,10 @@ export class CollectionService {
             label: String(raw.label ?? id).trim() || id,
             enabled: raw.enabled !== false,
             baseUrl,
-            model: String(raw.model ?? '').trim(),
-            ...(raw.language !== undefined && String(raw.language).trim() !== '' ? { language: String(raw.language).trim() } : {}),
+            model,
+            ...(!isTencent && raw.language !== undefined && String(raw.language).trim() !== ''
+              ? { language: String(raw.language).trim() }
+              : {}),
             credentialRef,
             ...(typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0 ? { timeoutMs: raw.timeoutMs } : {}),
           })
@@ -2662,6 +2830,34 @@ export class CollectionService {
     } else if (key === undefined || key.trim() === '') {
       status = 'unconfigured'
       message = '未配置密钥（或密钥引用无法解析）。'
+    } else if (provider.kind === 'tencent-asr') {
+      const credential = parseTencentCredential(key)
+      if (credential === undefined) {
+        status = 'unconfigured'
+        message = '腾讯云凭据格式无效，请在下方重新保存 SecretId 与 SecretKey。'
+      } else {
+        try {
+          const fetchImpl = this.runtime.fetchImpl ?? fetch
+          const signal = AbortSignal.timeout(Math.min(provider.timeoutMs ?? 15000, 15000))
+          await probeTencentCredential({
+            credential,
+            ...(provider.baseUrl.trim() !== '' ? { endpoint: provider.baseUrl.trim() } : {}),
+            signal,
+            fetchImpl,
+          })
+          status = 'ready'
+          message = '腾讯云凭据有效（本次检测为只读调用，未提交音频、未消耗免费额度）。'
+        } catch (error) {
+          const failure = failureOf(error, at)
+          if (failure.category === 'auth-required') {
+            status = 'auth-failed'
+            message = '腾讯云凭据被拒绝：请检查 SecretId / SecretKey 是否有效及是否有语音识别权限。'
+          } else {
+            status = 'unreachable'
+            message = `腾讯云凭据检测失败：${failure.message}`
+          }
+        }
+      }
     } else {
       try {
         const fetchImpl = this.runtime.fetchImpl ?? fetch
@@ -2697,14 +2893,19 @@ export class CollectionService {
   }
 
   private async providerStatuses(forceCredential: boolean): Promise<ProviderStatus[]> {
-    const settings = this.store.snapshot().settings
+    const data = this.store.snapshot()
+    const settings = data.settings
     const statuses: ProviderStatus[] = []
+    const tencentEstimateSeconds = Math.round(this.tencentMonthlyEstimatedSeconds(data))
     for (const provider of settings.transcription.providers) {
       let credentialResolvable: boolean | undefined
       if (this.runtime.resolveCredential !== undefined) {
         try {
           const value = await this.runtime.resolveCredential(provider.credentialRef)
-          credentialResolvable = value !== undefined && value.trim() !== ''
+          credentialResolvable =
+            provider.kind === 'tencent-asr'
+              ? parseTencentCredential(value) !== undefined
+              : value !== undefined && value.trim() !== ''
         } catch {
           credentialResolvable = false
         }
@@ -2722,7 +2923,10 @@ export class CollectionService {
         message = '缺少服务地址或模型名。'
       } else if (credentialResolvable === false) {
         status = 'unconfigured'
-        message = '未配置密钥，填入密钥后即可使用。'
+        message =
+          provider.kind === 'tencent-asr'
+            ? '未配置腾讯云凭据，或格式无效（需要 SecretId 与 SecretKey）；重新保存后即可使用。'
+            : '未配置密钥，填入密钥后即可使用。'
       } else if (tested !== undefined) {
         status = tested.status
         message = tested.message
@@ -2743,6 +2947,15 @@ export class CollectionService {
         credentialRef: provider.credentialRef,
         ...(credentialResolvable !== undefined ? { credentialResolvable } : {}),
         ...(tested !== undefined ? { lastCheckedAt: tested.at } : {}),
+        ...(provider.kind === 'tencent-asr'
+          ? {
+              freeQuotaEstimate: {
+                month: monthKeyOf(this.now()),
+                seconds: tencentEstimateSeconds,
+                freeSeconds: TENCENT_FREE_MONTHLY_SECONDS,
+              },
+            }
+          : {}),
       }
       statuses.push(item)
     }
@@ -3859,33 +4072,51 @@ export class CollectionService {
       await this.applyTranscriptFailure(entry.id, failure)
       return { state: 'unavailable', detail: '没有启用的语音转写服务', error: failure }
     }
-    // Locate audio left by the media step (or report that it was not prepared).
-    let segments = run.segments
-    if (segments === undefined) {
-      const dir = join(this.store.tmpDir, run.taskId)
-      const audioPath = join(dir, 'audio.mp3')
+    const dir = join(this.store.tmpDir, run.taskId)
+    const audioPath = join(dir, 'audio.mp3')
+    const transcribe = this.runtime.transcribeAudio ?? transcribeAudio
+    const reasons: string[] = []
+    let lastFailure: Failure | undefined
+    let baseSegments: string[] | undefined
+    let baseSegmentsLoaded = false
+    const loadBaseSegments = async (): Promise<string[] | undefined> => {
+      if (baseSegmentsLoaded) return baseSegments
+      baseSegmentsLoaded = true
+      if (run.segments !== undefined) {
+        baseSegments = run.segments
+        return baseSegments
+      }
       try {
         const audioStat = await stat(audioPath)
         if (audioStat.size > 40 * 1024 * 1024) {
           const segmentDir = join(dir, 'segments')
           try {
             const listed = await this.media.splitAudio(audioPath, segmentDir, 540, { signal: run.signal })
-            segments = listed.length > 0 ? listed : [audioPath]
+            baseSegments = listed.length > 0 ? listed : [audioPath]
           } catch {
-            segments = [audioPath]
+            baseSegments = [audioPath]
           }
         } else {
-          segments = [audioPath]
+          baseSegments = [audioPath]
         }
       } catch {
-        return { state: 'skipped', detail: '临时媒体尚未准备好，未生成文字稿' }
+        baseSegments = undefined
       }
+      return baseSegments
     }
-    const transcribe = this.runtime.transcribeAudio ?? transcribeAudio
-    const reasons: string[] = []
-    let lastFailure: Failure | undefined
+
+    const tencentBudgetExhausted =
+      this.tencentMonthlyEstimatedSeconds(data) >= TENCENT_FREE_MONTHLY_SECONDS
+    const hasNonTencentProvider = providers.some((provider) => provider.kind !== 'tencent-asr')
+    const audioSourcePath = run.audio ?? audioPath
+
     for (const provider of providers) {
       if (run.signal.aborted) return { state: 'cancelled' }
+      const providerLabel = provider.label?.trim() || '转写服务'
+      if (provider.kind === 'tencent-asr' && tencentBudgetExhausted && hasNonTencentProvider) {
+        reasons.push(`${providerLabel}：本地估算本月免费额度已用尽，已改用备用转写服务`)
+        continue
+      }
       let apiKey: string | undefined
       try {
         apiKey = await this.runtime.resolveCredential?.(provider.credentialRef)
@@ -3893,18 +4124,69 @@ export class CollectionService {
         apiKey = undefined
       }
       if (apiKey === undefined || apiKey.trim() === '') {
-        reasons.push(`${provider.label}：未配置密钥`)
+        reasons.push(`${providerLabel}：未配置密钥`)
         continue
       }
+      if (provider.kind === 'tencent-asr' && parseTencentCredential(apiKey) === undefined) {
+        reasons.push(`${providerLabel}：腾讯云凭据格式无效（需要 SecretId 与 SecretKey）`)
+        continue
+      }
+
+      let providerSegments: string[]
+      let plan: HotwordPlanDraft | undefined
+      if (provider.kind === 'tencent-asr') {
+        try {
+          // Hotword generation and dedicated audio preparation run in
+          // parallel; neither is allowed to break the fallback path.
+          const tencentDir = join(dir, 'tencent-audio')
+          const prepared = await Promise.all([
+            this.media.prepareTencentAudio(audioSourcePath, tencentDir, { signal: run.signal }),
+            this.generateAutoHotwordPlan(entry, data, run.signal),
+          ])
+          const preparedSegments = prepared[0]
+          const planResult = prepared[1]
+          if (!Array.isArray(preparedSegments) || preparedSegments.length === 0) {
+            throw new Error('腾讯云音频准备没有生成可用分段')
+          }
+          providerSegments = preparedSegments
+          plan = planResult.plan
+          await this.patchTask(run.taskId, (task) => {
+            const step = task.steps.find((item) => item.key === 'transcribe')
+            if (step !== undefined) {
+              step.detail = `自动热词 ${plan?.terms.length ?? 0} 个 · 已准备 ${providerSegments.length} 段音频`
+            }
+          })
+        } catch (error) {
+          if (run.signal.aborted) return { state: 'cancelled' }
+          const failure = failureOf(error, this.now())
+          lastFailure = failure
+          reasons.push(`${providerLabel}：${failure.message}`)
+          continue
+        }
+      } else {
+        const located = await loadBaseSegments()
+        if (located === undefined) {
+          return { state: 'skipped', detail: '临时媒体尚未准备好，未生成文字稿' }
+        }
+        providerSegments = located
+      }
+
       const texts: string[] = []
       let providerFailed = false
-      for (let index = 0; index < segments.length; index += 1) {
+      let audioSeconds = 0
+      const isTencent = provider.kind === 'tencent-asr'
+      for (let index = 0; index < providerSegments.length; index += 1) {
         if (run.signal.aborted) return { state: 'cancelled' }
-        const segment = segments[index] as string
+        const segment = providerSegments[index] as string
         let attempt = 0
         let segmentText: string | undefined
+        let segmentSeconds: number | undefined
         let failure: Failure | undefined
-        while (attempt < 2) {
+        // Tencent tasks are never resubmitted automatically: once
+        // CreateRecTask may have been accepted, a duplicate would consume the
+        // free allowance twice. Poll retries happen inside the adapter.
+        const maxAttempts = isTencent ? 1 : 2
+        while (attempt < maxAttempts) {
           attempt += 1
           try {
             const bytes = await readFile(segment)
@@ -3913,15 +4195,21 @@ export class CollectionService {
               apiKey,
               audio: { data: bytes, filename: basename(segment), mimeType: 'audio/mpeg' },
               signal: run.signal,
-              ...(provider.language !== undefined ? {} : {}),
+              ...(isTencent && plan !== undefined
+                ? { hotwords: plan.terms.map((item) => ({ term: item.term, weight: item.weight })) }
+                : {}),
             })
             segmentText = result.text
+            if (typeof result.audioSeconds === 'number' && Number.isFinite(result.audioSeconds) && result.audioSeconds > 0) {
+              segmentSeconds = result.audioSeconds
+            }
             break
           } catch (error) {
             failure = failureOf(error, this.now())
             lastFailure = failure
-            const retryable = failure.category === 'network' || failure.category === 'rate-limited' || failure.category === 'provider-unavailable'
-            if (retryable && attempt < 2 && !run.signal.aborted) {
+            const retryable =
+              failure.category === 'network' || failure.category === 'rate-limited' || failure.category === 'provider-unavailable'
+            if (retryable && attempt < maxAttempts && !run.signal.aborted) {
               await this.sleep(this.runtime.retryDelayMs ?? 400, run.signal)
               continue
             }
@@ -3930,21 +4218,25 @@ export class CollectionService {
         }
         if (segmentText === undefined) {
           providerFailed = true
-          reasons.push(`${provider.label}：${failure?.message ?? '转写失败'}${segments.length > 1 ? `（第 ${index + 1}/${segments.length} 段）` : ''}`)
+          reasons.push(
+            `${providerLabel}：${failure?.message ?? '转写失败'}${providerSegments.length > 1 ? `（第 ${index + 1}/${providerSegments.length} 段）` : ''}`,
+          )
           break
         }
+        if (segmentSeconds !== undefined) audioSeconds += segmentSeconds
         texts.push(segmentText.trim())
         await this.patchTask(run.taskId, (task) => {
           const step = task.steps.find((item) => item.key === 'transcribe')
-          if (step !== undefined) step.detail = `第 ${index + 1}/${segments.length} 段完成 · ${provider.label}`
+          if (step !== undefined) step.detail = `第 ${index + 1}/${providerSegments.length} 段完成 · ${provider.label}`
         })
       }
       if (providerFailed) continue
       const text = texts.filter((part) => part !== '').join('\n').trim()
       if (text === '') {
-        reasons.push(`${provider.label}：返回了空文字稿`)
+        reasons.push(`${providerLabel}：返回了空文字稿`)
         continue
       }
+      const now = this.now()
       const transcript: TranscriptView = {
         id: this.newId('tr'),
         text,
@@ -3952,12 +4244,24 @@ export class CollectionService {
         source: 'speech-transcription',
         providerLabel: provider.label,
         model: provider.model,
-        createdAt: this.now(),
+        providerId: provider.id,
+        providerKind: provider.kind,
+        createdAt: now,
         version: (entry.transcript?.version ?? 0) + 1,
         state: 'ready',
+        ...(isTencent && plan !== undefined
+          ? {
+              hotwordPlan: toHotwordSnapshot(plan, provider.model, now),
+              ...(audioSeconds > 0 ? { audioSeconds: Math.round(audioSeconds * 100) / 100 } : {}),
+            }
+          : {}),
       }
       await this.applyTranscriptSuccess(entry.id, transcript)
-      return { state: 'done', detail: `文字稿就绪 · 由「${provider.label}」完成（${provider.model}）` }
+      const hotwordDetail = transcript.hotwordPlan !== undefined ? ` · 自动热词 ${transcript.hotwordPlan.count} 个` : ''
+      return {
+        state: 'done',
+        detail: `文字稿就绪 · 由「${provider.label}」完成（${provider.model}）${hotwordDetail}`,
+      }
     }
     if (reasons.length === 0) reasons.push('没有可用的转写服务')
     const failure =

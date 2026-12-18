@@ -975,6 +975,85 @@ describe('Settings / tasks / add-content smoke', () => {
     expect(screen.getByText(/已解除绑定/)).toBeTruthy()
   })
 
+  it('renders Tencent provider fields, quota estimate and saves SecretId/SecretKey as one credential bundle', async () => {
+    const snap = makeSnapshot({
+      settings: {
+        autoSuggest: true,
+        autoTag: true,
+        autoPresentation: true,
+        suggestionModel: { mode: 'follow-default' },
+        transcription: {
+          providers: [
+            {
+              id: 'tencent-cloud-asr',
+              kind: 'tencent-asr',
+              label: '腾讯云录音文件识别',
+              enabled: true,
+              baseUrl: 'https://asr.tencentcloudapi.com',
+              model: '16k_zh',
+              credentialRef: 'MEDIA_COLLECTION_BOARD_TENCENT_ASR',
+              timeoutMs: 600000,
+            },
+          ],
+        },
+        collection: {},
+        tempMedia: { autoCleanup: true },
+      },
+      health: {
+        checkedAt: '2026-12-18T10:00:00',
+        items: [],
+        ffmpeg: { status: 'ok' },
+        tempDir: { status: 'ok', path: '/tmp/mcb' },
+        builtinDouyin: { status: 'ok', message: '内置链路可用' },
+        transcription: [
+          {
+            id: 'tencent-cloud-asr',
+            label: '腾讯云录音文件识别',
+            kind: 'tencent-asr',
+            configured: false,
+            status: 'unconfigured',
+            credentialRef: 'MEDIA_COLLECTION_BOARD_TENCENT_ASR',
+            credentialResolvable: false,
+            freeQuotaEstimate: { month: '2026-12', seconds: 5400, freeSeconds: 36000 },
+          },
+        ],
+        model: { status: 'ready', defaultLabel: 'DSH 默认模型' },
+        leftoverCount: 0,
+      },
+      capabilities: [],
+      models: { defaultLabel: 'DSH 默认模型', options: [], failures: [] },
+    })
+    const api = fakeApi(snap)
+    const setCredential = vi.fn(async () => ({ credentialRefs: [], health: snap.health }))
+    ;(api as unknown as Record<string, unknown>).setCredential = setCredential
+    render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)
+    await screen.findByText('收藏看板')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    const engine = screen.getByLabelText('腾讯云识别引擎') as HTMLSelectElement
+    expect(engine.value).toBe('16k_zh')
+    expect(Array.from(engine.options).map((option) => option.value)).toEqual(['16k_zh', '16k_zh-PY'])
+    expect(screen.getByText(/自动热词已内置/)).toBeTruthy()
+    expect(screen.getByTestId('tencent-quota-estimate').textContent).toContain('1.5 / 10')
+
+    fireEvent.change(screen.getByLabelText('为 腾讯云录音文件识别 设置腾讯云 SecretId'), {
+      target: { value: ' AKIDtest ' },
+    })
+    fireEvent.change(screen.getByLabelText('为 腾讯云录音文件识别 设置腾讯云 SecretKey'), {
+      target: { value: ' secret-value ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存腾讯云密钥' }))
+    await waitFor(() =>
+      expect(setCredential).toHaveBeenCalledWith({
+        ref: 'MEDIA_COLLECTION_BOARD_TENCENT_ASR',
+        value: JSON.stringify({ secretId: 'AKIDtest', secretKey: 'secret-value' }),
+      }),
+    )
+    // Save confirmation never echoes the secret value.
+    await screen.findByText(/已把腾讯云 SecretId \/ SecretKey 保存到/)
+    expect(screen.queryByDisplayValue('secret-value')).toBeNull()
+  })
+
   it('creates new custom transcription providers with a valid DSH credential ref', async () => {
     const api = fakeApi(makeSnapshot())
     render(<BoardPage api={api} ctx={{} as unknown as ClientContext} />)

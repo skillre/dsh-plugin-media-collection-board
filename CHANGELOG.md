@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- **腾讯云录音文件识别（腾讯云 ASR）主通道**：新增 `tencent-asr` 转写 provider，默认排在硅基流动之前；仅允许有每月免费额度的通用引擎 `16k_zh` / `16k_zh-PY`（大模型引擎无免费额度，设置保存与适配层双重拒绝）。使用 `CreateRecTask`（`SourceType=1` 内联 base64、`ChannelNum=1`、`ResTextFormat=0`，不启用任何付费增值项）+ `DescribeTaskStatus` 轮询；拿到 `TaskId` 后只轮询不自动重发，避免重复消耗免费额度；音频在本地重编码为单声道 16 kHz / 48 kbps mp3 并切成约 300 秒分段（远低于 5 MB 上限）；鉴权/未开通/免费额度用尽/限流/参数错误映射为现有 `IngestError`；失败或未配置时自动回退现有 provider。
+- **全自动热词引擎**：用户无需填写任何热词。候选来自本条标题/文案、caption 话题标签、作者、笔记 → 同创作者历史重复词 → 创作者关联的词库记忆 → 可选的现有 DSH 模型一次性主题扩展；经程序侧校验（≤30 字符、≤10 汉字、分隔符/停用词/泛词过滤）、可信度分桶排序（元数据 ≤24 / 记忆 ≤24 / LLM ≤24，总目标 ≤60，硬上限 128）、权重 2–10（元数据顶分可为 10；最多 3 个 `11` 超级热词；**永不自动使用 100**）。LLM 不可用/超时/非法输出时自动只用规则结果，不阻塞转写。
+- **自动词库与学习**：新增资料库级 `asrVocabulary`（`catalogs/asr-vocabulary.json`，最多 3000 词，180 天未用且注入 <2 次自动清理）；转写成功时统计自动热词命中/注入次数；不把 ASR 文字稿中的未知词反写为热词。文字稿保存只读 `hotwordPlan` 快照（引擎、数量、词/权重/来源、`rules` / `rules+llm`）与 `audioSeconds`。
+- **设置页与阅读面板**：腾讯云 provider 支持 SecretId + SecretKey 双密码框（合并存入同一 DSH 凭据引用 `{secretId, secretKey}` JSON，不回显）、`16k_zh` / `16k_zh-PY` 引擎下拉、只读「自动热词已内置」说明、只读本月免费额度本地估算（X.X / 10 小时，实际以腾讯云控制台为准）；测试按钮调用只读 `GetAsrVocabList`，不提交音频、不消耗额度。文字稿页只读显示本次自动热词数量与生成方式。
+- **免费额度护栏**：按自然月汇总腾讯 transcripts 的 `audioSeconds`；本地估算达到 10 小时且有其他启用 provider 时跳过腾讯云直接使用备用，任务记录原因；仅腾讯云启用时仍调用并以腾讯云实际接口为准。腾讯云凭据缺失/格式错误时健康状态为未配置并回退。
+
+### Changed
+
+- **资料库 schema 4 → 5**：新增 `asrVocabulary`（缺省 `[]`）；从 v4 及更早版本升级时在 providers 头部补入一条未配置凭据的腾讯云 provider（已有 `tencent-asr` 则不重复），不改变已有 provider 顺序/配置与条目数据；v5 中用户主动清空 provider 后不会被重新注入。
+- 默认新库 provider 顺序为：腾讯云录音文件识别（`tencent-cloud-asr`，未填密钥时自动跳过）→ 硅基流动 SenseVoice。
+- 文字稿 `TranscriptView` 新增可选 `providerId` / `providerKind` / `audioSeconds` / `hotwordPlan`；`ProviderStatus` 新增可选 `freeQuotaEstimate`。
+
+### Verified
+
+- `npm run check`（类型检查、测试、构建、publint、npm pack dry-run）通过；新增测试覆盖 TC3 签名、腾讯请求体与轮询/时间戳清洗/错误映射、专用音频转码与超限重切、热词抽取/校验/排序/权重上限/词库学习/LLM 降级、腾讯主用与硅基流动回退、本地额度护栏、v4 → v5 迁移与设置校验。
+- 未进行真实腾讯云账号的联网音频转写（需用户填入自己的 SecretId/SecretKey）；适配层按 2026-12-18 官方文档实现，首次真实调用请核对控制台用量。
+
 ## 0.6.0
 
 ### Added

@@ -8,7 +8,7 @@
  */
 import React from 'react'
 import type { CollectionApi } from './api.js'
-import { CREDENTIAL_PREFIX, credentialRefForId } from '../types.js'
+import { CREDENTIAL_PREFIX, TENCENT_TRANSCRIPTION_ENGINES, credentialRefForId } from '../types.js'
 import type {
   CapabilityLine,
   ExternalCollectionConfig,
@@ -215,6 +215,9 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
 
   // ---- collection: credentials / tests ----
   const [secretInputs, setSecretInputs] = React.useState<Record<string, string>>({})
+  const [tencentSecretInputs, setTencentSecretInputs] = React.useState<
+    Record<string, { secretId: string; secretKey: string }>
+  >({})
   const [credentialBusy, setCredentialBusy] = React.useState<string | null>(null)
   const [credentialNotice, setCredentialNotice] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
   const [testBusy, setTestBusy] = React.useState<string | null>(null)
@@ -347,17 +350,21 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
     setProvidersSave('saving')
     setProvidersError('')
     try {
-      const clean = providersRef.current.map((provider) => ({
-        id: provider.id.trim(),
-        kind: provider.kind,
-        label: provider.label.trim(),
-        enabled: provider.enabled === true,
-        baseUrl: provider.baseUrl.trim(),
-        model: provider.model.trim(),
-        language: provider.language && provider.language.trim() !== '' ? provider.language.trim() : undefined,
-        credentialRef: provider.credentialRef.trim(),
-        timeoutMs: provider.timeoutMs,
-      }))
+      const clean = providersRef.current.map((provider) => {
+        const isTencent = provider.kind === 'tencent-asr'
+        return {
+          id: provider.id.trim(),
+          kind: provider.kind,
+          label: provider.label.trim(),
+          enabled: provider.enabled === true,
+          baseUrl: isTencent ? provider.baseUrl.trim() || 'https://asr.tencentcloudapi.com' : provider.baseUrl.trim(),
+          model: isTencent ? provider.model.trim() || '16k_zh' : provider.model.trim(),
+          language:
+            !isTencent && provider.language && provider.language.trim() !== '' ? provider.language.trim() : undefined,
+          credentialRef: provider.credentialRef.trim(),
+          timeoutMs: provider.timeoutMs,
+        }
+      })
       await api.updateSettings({ patch: { transcription: { providers: clean } } })
       setProvidersDirty(false)
       setProvidersSave('saved')
@@ -395,6 +402,39 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         return next
       })
       setNotice('ok', `已保存密钥到「${ref}」，页面不会回显密钥内容。`)
+      await props.onChanged()
+    } catch (err) {
+      setNotice('error', errorMessage(err))
+    } finally {
+      setCredentialBusy(null)
+    }
+  }
+
+  const saveTencentSecret = async (provider: TranscriptionProviderConfig): Promise<void> => {
+    const ref = provider.credentialRef.trim()
+    const draft = tencentSecretInputs[provider.id] ?? { secretId: '', secretKey: '' }
+    if (ref === '') {
+      setNotice('error', '请先填写这条转写服务的「凭据引用名」，再保存腾讯云密钥。')
+      return
+    }
+    if (draft.secretId.trim() === '' || draft.secretKey.trim() === '') {
+      setNotice('error', '请同时填写腾讯云 SecretId 与 SecretKey。')
+      return
+    }
+    if (credentialBusy) return
+    setCredentialBusy(provider.id + ':set')
+    setCredentialNotice(null)
+    try {
+      await api.setCredential({
+        ref,
+        value: JSON.stringify({ secretId: draft.secretId.trim(), secretKey: draft.secretKey.trim() }),
+      })
+      setTencentSecretInputs((prev) => {
+        const next = { ...prev }
+        delete next[provider.id]
+        return next
+      })
+      setNotice('ok', `已把腾讯云 SecretId / SecretKey 保存到「${ref}」，页面不会回显密钥内容。`)
       await props.onChanged()
     } catch (err) {
       setNotice('error', errorMessage(err))
@@ -736,7 +776,13 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                   {provider.enabled ? <span className="mcb-chip" data-tone="ok">已启用</span> : <span className="mcb-chip">未启用</span>}
                   {healthStatus ? (
                     <span className="mcb-hint-text" style={{ marginLeft: 'auto' }}>
-                      {healthStatus.kind === 'siliconflow' ? '硅基流动' : isCustom ? 'OpenAI 兼容' : healthStatus.kind}
+                      {healthStatus.kind === 'siliconflow'
+                        ? '硅基流动'
+                        : healthStatus.kind === 'tencent-asr'
+                          ? '腾讯云'
+                          : isCustom
+                            ? 'OpenAI 兼容'
+                            : healthStatus.kind}
                       {typeof healthStatus.credentialResolvable === 'boolean'
                         ? healthStatus.credentialResolvable
                           ? ' · 凭据可解析'
@@ -795,66 +841,166 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                       disabled={providersSave === 'saving'}
                     />
                   </label>
-                  <label className="mcb-field">
-                    <span className="mcb-field-label">服务地址 baseUrl</span>
-                    <input
-                      className="mcb-input"
-                      value={provider.baseUrl}
-                      onChange={(event) => patchProvider(index, { baseUrl: event.target.value })}
-                      placeholder={provider.kind === 'siliconflow' ? 'https://api.siliconflow.cn/v1/audio/transcriptions' : 'https://…/v1/audio/transcriptions'}
-                      disabled={providersSave === 'saving'}
-                    />
-                  </label>
-                  <label className="mcb-field">
-                    <span className="mcb-field-label">模型 model</span>
-                    <input
-                      className="mcb-input"
-                      value={provider.model}
-                      onChange={(event) => patchProvider(index, { model: event.target.value })}
-                      disabled={providersSave === 'saving'}
-                    />
-                  </label>
-                  <label className="mcb-field">
-                    <span className="mcb-field-label">语言 language（可选）</span>
-                    <input
-                      className="mcb-input"
-                      value={provider.language ?? ''}
-                      onChange={(event) => patchProvider(index, { language: event.target.value })}
-                      placeholder="例如 zh"
-                      disabled={providersSave === 'saving'}
-                    />
-                  </label>
-                  <label className="mcb-field">
-                    <span className="mcb-field-label">凭据引用名（非密钥本身）</span>
-                    <input
-                      className="mcb-input"
-                      value={provider.credentialRef}
-                      onChange={(event) => patchProvider(index, { credentialRef: event.target.value })}
-                      placeholder={`${CREDENTIAL_PREFIX}SILICONFLOW`}
-                      disabled={providersSave === 'saving'}
-                    />
-                  </label>
+                  {provider.kind === 'tencent-asr' ? (
+                    <>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">识别引擎（仅免费通用引擎）</span>
+                        <select
+                          className="mcb-input"
+                          value={provider.model}
+                          onChange={(event) => patchProvider(index, { model: event.target.value })}
+                          disabled={providersSave === 'saving'}
+                          aria-label="腾讯云识别引擎"
+                        >
+                          {TENCENT_TRANSCRIPTION_ENGINES.map((engine) => (
+                            <option key={engine} value={engine}>
+                              {engine === '16k_zh' ? '16k_zh · 中文普通话通用（推荐）' : '16k_zh-PY · 中英粤混合'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">凭据引用名（非密钥本身）</span>
+                        <input
+                          className="mcb-input"
+                          value={provider.credentialRef}
+                          onChange={(event) => patchProvider(index, { credentialRef: event.target.value })}
+                          placeholder={`${CREDENTIAL_PREFIX}TENCENT_ASR`}
+                          disabled={providersSave === 'saving'}
+                        />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">服务地址 baseUrl</span>
+                        <input
+                          className="mcb-input"
+                          value={provider.baseUrl}
+                          onChange={(event) => patchProvider(index, { baseUrl: event.target.value })}
+                          placeholder={
+                            provider.kind === 'siliconflow'
+                              ? 'https://api.siliconflow.cn/v1/audio/transcriptions'
+                              : 'https://…/v1/audio/transcriptions'
+                          }
+                          disabled={providersSave === 'saving'}
+                        />
+                      </label>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">模型 model</span>
+                        <input
+                          className="mcb-input"
+                          value={provider.model}
+                          onChange={(event) => patchProvider(index, { model: event.target.value })}
+                          disabled={providersSave === 'saving'}
+                        />
+                      </label>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">语言 language（可选）</span>
+                        <input
+                          className="mcb-input"
+                          value={provider.language ?? ''}
+                          onChange={(event) => patchProvider(index, { language: event.target.value })}
+                          placeholder="例如 zh"
+                          disabled={providersSave === 'saving'}
+                        />
+                      </label>
+                      <label className="mcb-field">
+                        <span className="mcb-field-label">凭据引用名（非密钥本身）</span>
+                        <input
+                          className="mcb-input"
+                          value={provider.credentialRef}
+                          onChange={(event) => patchProvider(index, { credentialRef: event.target.value })}
+                          placeholder={`${CREDENTIAL_PREFIX}SILICONFLOW`}
+                          disabled={providersSave === 'saving'}
+                        />
+                      </label>
+                    </>
+                  )}
                 </div>
+                {provider.kind === 'tencent-asr' ? (
+                  <p className="mcb-hint-text">
+                    自动热词已内置：无需填写任何热词，系统会根据本条标题、话题、作者、历史内容自动生成并随每次识别下发。只使用有每月免费额度的通用引擎（腾讯云录音文件识别通用类每月约 10
+                    小时免费，实际以腾讯云控制台为准；后付费需保持关闭）。
+                  </p>
+                ) : null}
                 <div className="mcb-provider-actions">
-                  <input
-                    type="password"
-                    className="mcb-input"
-                    style={{ flex: '1 1 180px', maxWidth: 260 }}
-                    autoComplete="new-password"
-                    value={secretValue}
-                    onChange={(event) => setSecretInputs((prev) => ({ ...prev, [provider.id]: event.target.value }))}
-                    placeholder="输入新的密钥（保存后不再显示）"
-                    aria-label={`为 ${provider.label || provider.id} 设置新密钥`}
-                    disabled={credentialBusy !== null}
-                  />
-                  <button
-                    type="button"
-                    className="mcb-btn mcb-btn-sm"
-                    disabled={credentialBusy !== null || secretValue.trim() === ''}
-                    onClick={() => void saveSecret(provider)}
-                  >
-                    {credentialBusy === provider.id + ':set' ? '保存中…' : '保存密钥'}
-                  </button>
+                  {provider.kind === 'tencent-asr' ? (
+                    <>
+                      <input
+                        type="password"
+                        className="mcb-input"
+                        style={{ flex: '1 1 160px', maxWidth: 220 }}
+                        autoComplete="new-password"
+                        value={tencentSecretInputs[provider.id]?.secretId ?? ''}
+                        onChange={(event) =>
+                          setTencentSecretInputs((prev) => ({
+                            ...prev,
+                            [provider.id]: {
+                              secretId: event.target.value,
+                              secretKey: prev[provider.id]?.secretKey ?? '',
+                            },
+                          }))
+                        }
+                        placeholder="SecretId（保存后不再显示）"
+                        aria-label={`为 ${provider.label || provider.id} 设置腾讯云 SecretId`}
+                        disabled={credentialBusy !== null}
+                      />
+                      <input
+                        type="password"
+                        className="mcb-input"
+                        style={{ flex: '1 1 160px', maxWidth: 220 }}
+                        autoComplete="new-password"
+                        value={tencentSecretInputs[provider.id]?.secretKey ?? ''}
+                        onChange={(event) =>
+                          setTencentSecretInputs((prev) => ({
+                            ...prev,
+                            [provider.id]: {
+                              secretId: prev[provider.id]?.secretId ?? '',
+                              secretKey: event.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="SecretKey（保存后不再显示）"
+                        aria-label={`为 ${provider.label || provider.id} 设置腾讯云 SecretKey`}
+                        disabled={credentialBusy !== null}
+                      />
+                      <button
+                        type="button"
+                        className="mcb-btn mcb-btn-sm"
+                        disabled={
+                          credentialBusy !== null ||
+                          (tencentSecretInputs[provider.id]?.secretId ?? '').trim() === '' ||
+                          (tencentSecretInputs[provider.id]?.secretKey ?? '').trim() === ''
+                        }
+                        onClick={() => void saveTencentSecret(provider)}
+                      >
+                        {credentialBusy === provider.id + ':set' ? '保存中…' : '保存腾讯云密钥'}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="password"
+                        className="mcb-input"
+                        style={{ flex: '1 1 180px', maxWidth: 260 }}
+                        autoComplete="new-password"
+                        value={secretValue}
+                        onChange={(event) => setSecretInputs((prev) => ({ ...prev, [provider.id]: event.target.value }))}
+                        placeholder="输入新的密钥（保存后不再显示）"
+                        aria-label={`为 ${provider.label || provider.id} 设置新密钥`}
+                        disabled={credentialBusy !== null}
+                      />
+                      <button
+                        type="button"
+                        className="mcb-btn mcb-btn-sm"
+                        disabled={credentialBusy !== null || secretValue.trim() === ''}
+                        onClick={() => void saveSecret(provider)}
+                      >
+                        {credentialBusy === provider.id + ':set' ? '保存中…' : '保存密钥'}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="mcb-btn mcb-btn-sm"
@@ -874,6 +1020,12 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                   </button>
                   <span className="mcb-hint-text">凭据解析：{healthStatus?.credentialRef ?? provider.credentialRef}</span>
                 </div>
+                {healthStatus?.freeQuotaEstimate ? (
+                  <p className="mcb-hint-text" data-testid="tencent-quota-estimate">
+                    本月免费额度估算：已用约 {(healthStatus.freeQuotaEstimate.seconds / 3600).toFixed(1)} /{' '}
+                    {(healthStatus.freeQuotaEstimate.freeSeconds / 3600).toFixed(0)} 小时（本地估算，实际以腾讯云控制台为准）
+                  </p>
+                ) : null}
                 {providersDirty ? <p className="mcb-hint-text">服务配置有未保存的修改（保存后才能测试）。</p> : null}
                 {result ? (
                   <p className={result.ok ? 'mcb-ok-text' : 'mcb-error-text'} role="status" data-testid={'test-result-' + noticeKey}>
